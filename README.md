@@ -1,6 +1,12 @@
 # LitterWatch for Home Assistant
 
+[![Open in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=marktiddy&repository=litter-watch&category=integration)
+[![Add integration](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=litter_watch)
+[![Buy me a coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-%E2%98%95-FFDD00)](https://buymeacoffee.com/marktiddy)
+
 LitterWatch is a do-it-yourself version of an AI litter box camera. It runs entirely on your own hardware: an ordinary camera, Home Assistant and (optionally) a local Ollama vision model. Nothing goes to the cloud and there's no subscription.
+
+> 🐾 **Works great with the Popur S7.** Pair it with the community [Popur S7 integration](https://github.com/BookCatKid/popur-s7-ha) and LitterWatch picks up your pets, their weights, whether each visit "produced" anything, and the self-clean cycle automatically. See [Popur S7 setup](#3-popur-s7-setup-keep-the-box-in-the-popur-app).
 
 What it does:
 
@@ -17,13 +23,23 @@ What it does:
 
 ## 1. Install
 
-**HACS (custom repository):** HACS → ⋮ → *Custom repositories* → add this repo as an *Integration* → install **LitterWatch** → restart Home Assistant.
+**HACS (recommended).** Click this button to open the repository in your own Home Assistant's HACS:
 
-**Manual:** copy `custom_components/litter_watch` into `/config/custom_components/` and restart.
+[![Open in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=marktiddy&repository=litter-watch&category=integration)
 
-Then go to **Settings → Devices & services → Add integration → LitterWatch**.
+Or add it by hand: HACS → ⋮ → **Custom repositories** → `https://github.com/marktiddy/litter-watch`, type **Integration**. Then download **LitterWatch** and restart Home Assistant.
 
-Requires Home Assistant 2025.3 or newer.
+**Manual.** Download `litter_watch.zip` from the [latest release](https://github.com/marktiddy/litter-watch/releases/latest), unzip it into `/config/custom_components/litter_watch/`, and restart Home Assistant.
+
+Then add the integration:
+
+[![Add integration](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=litter_watch)
+
+(Or go to **Settings → Devices & services → Add integration → LitterWatch**.)
+
+Requires Home Assistant 2026.3 or newer.
+
+**Using a Popur S7?** Install the [Popur S7 integration](https://github.com/BookCatKid/popur-s7-ha) first, then pick your litter box in LitterWatch's settings.
 
 ## 2. Settings
 
@@ -233,3 +249,11 @@ Home Assistant only loads integration code when it starts, so a code update need
 - Press **Pause 15 min for cleaning** before you scoop or top up the litter, so it isn't counted as a visit. In live-scale mode, the weight after the pause becomes the new empty-box weight.
 - Visit history is kept for 45 days (in `.storage/litter_watch.<id>`). Long-term trends are kept in Home Assistant's statistics.
 - Development: `pip install pytest-homeassistant-custom-component` and then `pytest`.
+
+---
+
+## Support
+
+If LitterWatch helps keep your cats healthy, you can [buy me a coffee ☕](https://buymeacoffee.com/marktiddy). More Home Assistant guides are in [home-assistant-tutorials](https://github.com/marktiddy/home-assistant-tutorials).
+
+Found a bug or have an idea? [Open an issue](https://github.com/marktiddy/litter-watch/issues).
