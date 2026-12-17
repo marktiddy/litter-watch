@@ -68,7 +68,7 @@
               "ollama_url": "e.g. http://192.168.1.50:11434",
               "ollama_model": "A vision model you have pulled, e.g. qwen3.5 (recommended), qwen2.5vl:7b or gemma3:12b. Thinking is switched off automatically for speed.",
               "ai_verify_visits": "Drops false detections (shadows, you scooping).",
-              "ai_identify_cats": "Takes 3 snapshots per visit and votes. Give each cat a 'looks like' description, and for best results put a clear photo of each cat in /media/litter_watch/reference/<name>.jpg.",
+              "ai_identify_cats": "Takes 3 snapshots per visit and votes. Give each cat a 'looks like' description, and for best results put a clear photo of each cat in /media/litter_watch/reference/ named after the cat, e.g. mochi.jpg.",
               "analysis_delay": "Time for the cat to walk off. Keep it shorter than your self-cleaning box's clean delay so the photo is taken before it rakes.",
               "identify_priority": "Camera AI first is best when your cats weigh about the same: the litter box (Popur included) tells pets apart by weight. The others are only used when the AI is unsure."
             }
@@ -93,7 +93,7 @@
               "no_business_count": "Uses the same time window as the frequent-visits alert. Needs a litter box that reports whether the cat did anything, such as the Popur S7.",
               "long_visit_minutes": "A visit only counts as long when it is over this AND over 2.5× that cat's usual visit length (learned over 2 weeks). With a Popur linked, long visits that ended with business are ignored, so digging is fine.",
               "still_in_box_minutes": "Live alert for very long stays. 0 turns it off.",
-              "csv_log": "Every visit is appended to /config/litter_watch/<box>_visits.csv, about 20 minutes after it, for spreadsheets."
+              "csv_log": "Every visit is appended to /config/litter_watch/ (one CSV file per litter box), about 20 minutes after it, for spreadsheets."
             }
           }
         }
@@ -104,7 +104,7 @@
       "weight_entity_required": "Pick a weight sensor (or link a Popur S7), or turn weight tracking off.",
       "weight_range": "The lightest cat weight must be below the heaviest.",
       "cannot_connect": "Could not reach Ollama: {error_detail}",
-      "model_not_found": "That model is not installed in Ollama. Installed: {models}. Run 'ollama pull <model>' or pick one of these.",
+      "model_not_found": "That model is not installed in Ollama. Installed: {models}. Pull it with 'ollama pull' followed by the model name, or pick one of these.",
       "notify_not_found": "That notify service does not exist."
     },
     "abort": {
@@ -177,7 +177,7 @@
               "ollama_url": "e.g. http://192.168.1.50:11434",
               "ollama_model": "A vision model you have pulled, e.g. qwen3.5 (recommended), qwen2.5vl:7b or gemma3:12b. Thinking is switched off automatically for speed.",
               "ai_verify_visits": "Drops false detections (shadows, you scooping).",
-              "ai_identify_cats": "Takes 3 snapshots per visit and votes. Give each cat a 'looks like' description, and for best results put a clear photo of each cat in /media/litter_watch/reference/<name>.jpg.",
+              "ai_identify_cats": "Takes 3 snapshots per visit and votes. Give each cat a 'looks like' description, and for best results put a clear photo of each cat in /media/litter_watch/reference/ named after the cat, e.g. mochi.jpg.",
               "analysis_delay": "Time for the cat to walk off. Keep it shorter than your self-cleaning box's clean delay so the photo is taken before it rakes.",
               "identify_priority": "Camera AI first is best when your cats weigh about the same: the litter box (Popur included) tells pets apart by weight. The others are only used when the AI is unsure."
             }
@@ -202,7 +202,7 @@
               "no_business_count": "Uses the same time window as the frequent-visits alert. Needs a litter box that reports whether the cat did anything, such as the Popur S7.",
               "long_visit_minutes": "A visit only counts as long when it is over this AND over 2.5× that cat's usual visit length (learned over 2 weeks). With a Popur linked, long visits that ended with business are ignored, so digging is fine.",
               "still_in_box_minutes": "Live alert for very long stays. 0 turns it off.",
-              "csv_log": "Every visit is appended to /config/litter_watch/<box>_visits.csv, about 20 minutes after it, for spreadsheets."
+              "csv_log": "Every visit is appended to /config/litter_watch/ (one CSV file per litter box), about 20 minutes after it, for spreadsheets."
             }
           }
         }
@@ -213,7 +213,7 @@
       "weight_entity_required": "Pick a weight sensor (or link a Popur S7), or turn weight tracking off.",
       "weight_range": "The lightest cat weight must be below the heaviest.",
       "cannot_connect": "Could not reach Ollama: {error_detail}",
-      "model_not_found": "That model is not installed in Ollama. Installed: {models}. Run 'ollama pull <model>' or pick one of these.",
+      "model_not_found": "That model is not installed in Ollama. Installed: {models}. Pull it with 'ollama pull' followed by the model name, or pick one of these.",
       "notify_not_found": "That notify service does not exist."
     }
   },
