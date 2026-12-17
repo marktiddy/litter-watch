@@ -56,6 +56,7 @@ class OllamaClient:
         self._session = session
         self.url = normalize_url(url)
         self.model = model
+        self._think_supported: bool | None = None
 
     async def list_models(self, timeout: float = 10) -> list[str]:
         try:
@@ -85,9 +86,22 @@ class OllamaClient:
             "keep_alive": "10m",
             "options": {"temperature": 0},
         }
+        if self._think_supported is not False:
+            # Thinking models (qwen3.5, qwen3-vl...) would otherwise reason at length before
+            # every answer: much slower, and nothing gained for a yes/no style question.
+            payload["think"] = False
         try:
             async with asyncio.timeout(timeout):
                 resp = await self._session.post(f"{self.url}/api/generate", json=payload)
+                if resp.status == 400 and "think" in payload:
+                    text = await resp.text()
+                    if "think" in text.lower():
+                        # Older Ollama or a model without a thinking switch: retry without it.
+                        self._think_supported = False
+                        payload.pop("think")
+                        resp = await self._session.post(f"{self.url}/api/generate", json=payload)
+                    else:
+                        raise OllamaError(f"Ollama HTTP 400: {text[:200]}")
                 if resp.status >= 400:
                     text = await resp.text()
                     raise OllamaError(f"Ollama HTTP {resp.status}: {text[:200]}")

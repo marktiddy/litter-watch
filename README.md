@@ -94,7 +94,7 @@ Notes:
 ## 4. Local AI with Ollama
 
 1. Install Ollama on a machine with a GPU, or at least plenty of RAM. Then pull a vision model:
-   `ollama pull qwen2.5vl:7b` (other good options: `gemma3:12b`, `llama3.2-vision`).
+   `ollama pull qwen3.5` (recommended; it is a vision model. Other options: `qwen2.5vl:7b`, `gemma3:12b`). Small models such as `moondream` are fine for "is there a cat?" but struggle to tell similar cats apart or to compare against reference photos.
 2. Let Home Assistant reach it: set `OLLAMA_HOST=0.0.0.0` on that machine and restart Ollama.
 3. In LitterWatch, set the URL to `http://<ollama-ip>:11434`. The settings screen checks the connection, and if the model isn't installed it lists the ones that are.
 

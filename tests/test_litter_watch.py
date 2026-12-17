@@ -99,7 +99,7 @@ async def test_config_flow(hass: HomeAssistant):
                       "camera_poll_interval": 2, "camera_sensitivity": 6},
         "weight": {"weight_enabled": True, "weight_mode": "cat_weight", "min_cat_weight": 1,
                    "max_cat_weight": 12, "weight_tolerance": 0.5},
-        "ai": {"ollama_model": "qwen2.5vl:7b", "ai_verify_visits": True, "ai_identify_cats": True,
+        "ai": {"ollama_model": "qwen3.5", "ai_verify_visits": True, "ai_identify_cats": True,
                "ai_analyze_stool": True, "analysis_delay": 15},
         "alerts": {"long_visit_minutes": 4, "frequent_visits_count": 4, "frequent_visits_window": 60,
                    "max_daily_visits": 8, "no_visit_hours": 24, "snapshot_retention_days": 14},
@@ -115,7 +115,7 @@ async def test_config_flow(hass: HomeAssistant):
     assert result["errors"] == {"base": "model_not_found"}
     assert "llava:latest" in result["description_placeholders"]["models"]
     with patch("custom_components.litter_watch.config_flow.OllamaClient.list_models",
-               AsyncMock(return_value=["qwen2.5vl:7b"])), patch(
+               AsyncMock(return_value=["qwen3.5:latest"])), patch(
         "custom_components.litter_watch.async_setup_entry", return_value=True
     ):
         result = await hass.config_entries.flow.async_configure(result["flow_id"], user)
@@ -518,3 +518,30 @@ async def test_ai_beats_popur_weight_guess(hass, freezer, camera_image):
     # a late Popur report must not undo a manual fix
     m._device_report("Bean", 4.3)
     assert m.visits[1]["cat"] == "Mochi"
+
+
+
+async def test_ollama_think_fallback(hass, aioclient_mock):
+    from homeassistant.helpers.aiohttp_client import async_get_clientsession
+    from custom_components.litter_watch.ollama import OllamaClient
+
+    aioclient_mock.post("http://o:11434/api/generate", json={"response": '{"a": 1}'})
+    c = OllamaClient(async_get_clientsession(hass), "http://o:11434", "qwen3.5")
+    assert await c.ask_json("p", b"x", {"type": "object"}) == {"a": 1}
+    assert aioclient_mock.mock_calls[-1][2]["think"] is False
+
+    aioclient_mock.clear_requests()
+    calls = []
+
+    async def gen(method, url, data):
+        from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMockResponse
+        calls.append("think" in data)
+        if "think" in data:
+            return AiohttpClientMockResponse(method, url, status=400, text='{"error":"model does not support thinking"}')
+        return AiohttpClientMockResponse(method, url, json={"response": '{"b": 2}'})
+
+    aioclient_mock.post("http://o:11434/api/generate", side_effect=gen)
+    c2 = OllamaClient(async_get_clientsession(hass), "http://o:11434", "llava")
+    assert await c2.ask_json("p", b"x", {"type": "object"}) == {"b": 2}
+    assert await c2.ask_json("p", b"x", {"type": "object"}) == {"b": 2}
+    assert calls == [True, False, False]  # remembers that thinking is unsupported
