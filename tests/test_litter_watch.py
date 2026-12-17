@@ -643,3 +643,43 @@ async def test_business_combines_popur_and_ai(hass, freezer, camera_image):
         assert [v["business"] for v in m.visits] == [True, False, False]
         assert events.count("no_business") == 1
     assert hass.states.get("sensor.box_visits_without_business_today").state == "2"
+
+
+async def test_visit_history_and_logbook(hass, freezer, camera_image):
+    hass.states.async_set("binary_sensor.cat_present", "off")
+    entry = await setup(hass, presence_entity="binary_sensor.cat_present", cats="Solo")
+    m = entry.runtime_data
+    camera_image["img"] = jpeg((10, 200, 10))
+    await visit(hass, freezer, seconds=40)
+    await tick(hass, freezer, 3600)
+    camera_image["img"] = jpeg((200, 10, 10))
+    await visit(hass, freezer, seconds=200)
+
+    sel = hass.states.get("select.box_visit_history")
+    assert len(sel.attributes["options"]) == 2
+    assert sel.state == sel.attributes["options"][0] and "Solo · 3 min" in sel.state  # newest first
+    assert sel.attributes["following_latest"] is True
+
+    from homeassistant.components.image import async_get_image
+    newest = await async_get_image(hass, "image.box_history_cat_photo")
+    # pick the older visit -> its own photo
+    await hass.services.async_call("select", "select_option",
+        {"entity_id": "select.box_visit_history", "option": sel.attributes["options"][1]}, blocking=True)
+    await hass.async_block_till_done()
+    older = await async_get_image(hass, "image.box_history_cat_photo")
+    assert older.content != newest.content
+    assert older.content == await m.async_read_snapshot(m.visits[0]["cat_snapshot"])
+    assert hass.states.get("select.box_visit_history").attributes["visit_id"] == m.visits[0]["id"]
+
+    # logbook text
+    from custom_components.litter_watch import logbook as lw_logbook
+    described = {}
+    lw_logbook.async_describe_events(hass, lambda d, ev, fn: described.__setitem__(ev, fn))
+
+    class E:  # minimal Event stand-in
+        def __init__(self, data):
+            self.data = data
+
+    out = described["litter_watch_visit"](E({"entry_id": entry.entry_id, "box": "Box", **m.visits[1]}))
+    assert out["message"].startswith("Solo used the litter box: 3 min")
+    assert out["entity_id"] == "select.box_visit_history"

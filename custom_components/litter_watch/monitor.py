@@ -215,6 +215,8 @@ class LitterMonitor:
         self.last_cat_image_time: datetime | None = None
         self.last_litter_image: bytes | None = None
         self.last_litter_image_time: datetime | None = None
+        self.history_follow_latest = True
+        self._history_id: str | None = None
         self.discarded = 0
         self.last_discard_reason: str | None = None
         self.last_ai_error: str | None = None
@@ -970,6 +972,7 @@ class LitterMonitor:
             self._check_frequency(target)
             self._check_no_business(target["cat"])
             self._check_long_visit(target)
+            self.hass.bus.async_fire(EVENT_VISIT, {"entry_id": self.entry.entry_id, "box": self.name, **target})
         else:
             if box_duration is not None:
                 target["box_duration_s"] = box_duration
@@ -1356,6 +1359,64 @@ class LitterMonitor:
                     shutil.rmtree(child, ignore_errors=True)
 
         await self.hass.async_add_executor_job(clean)
+
+    # ------------------------------------------------------- visit history
+    HISTORY_SIZE = 60
+
+    def history_labels(self) -> dict[str, str]:
+        """visit id -> unique label, newest first."""
+        labels: dict[str, str] = {}
+        seen: set[str] = set()
+        for v in reversed(self.visits[-self.HISTORY_SIZE :]):
+            when = dt_util.as_local(dt_util.utc_from_timestamp(v["start_ts"]))
+            parts = [when.strftime("%a %d %b %H:%M"), v.get("cat") or UNKNOWN_CAT]
+            if v.get("duration_s"):
+                d = v["duration_s"]
+                parts.append(f"{d / 60:.0f} min" if d >= 90 else f"{d:.0f} s")
+            if v.get("business") is False:
+                parts.append("nothing")
+            label = " · ".join(parts)
+            if label in seen:
+                label = f"{label} ({v['id'][:4]})"
+            seen.add(label)
+            labels[v["id"]] = label
+        return labels
+
+    def selected_visit(self) -> dict[str, Any] | None:
+        if not self.visits:
+            return None
+        if not self.history_follow_latest and self._history_id:
+            for v in reversed(self.visits):
+                if v["id"] == self._history_id:
+                    return v
+        return self.visits[-1]
+
+    @callback
+    def select_history(self, visit_id: str) -> None:
+        self._history_id = visit_id
+        self.history_follow_latest = bool(self.visits) and self.visits[-1]["id"] == visit_id
+        self._notify()
+
+    def snapshot_path(self, url: str | None) -> Path | None:
+        if not url:
+            return None
+        if url.startswith("/media/local/"):
+            local = self.hass.config.media_dirs.get("local")
+            return Path(local) / url.removeprefix("/media/local/") if local else None
+        return Path(url)
+
+    async def async_read_snapshot(self, url: str | None) -> bytes | None:
+        path = self.snapshot_path(url)
+        if path is None:
+            return None
+
+        def read() -> bytes | None:
+            try:
+                return path.read_bytes()
+            except OSError:
+                return None  # deleted by retention
+
+        return await self.hass.async_add_executor_job(read)
 
     # ------------------------------------------------------------ actions
     async def async_analyze_now(self) -> dict[str, Any] | None:

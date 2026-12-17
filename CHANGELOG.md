@@ -3,6 +3,11 @@
 Versions follow [semantic versioning](https://semver.org): MAJOR.MINOR.PATCH.
 Patch = fixes, minor = new features (settings keep working), major = something you need to reconfigure.
 
+## 0.5.0
+- Visits and alerts appear in Activity (logbook) as readable lines; clicking one opens Visit history.
+- New "Visit history" picker with "History cat photo" and "History litter photo" images: look back at any of the last 60 visits and their photos.
+- Visits recorded from the Popur alone now also fire `litter_watch_visit`.
+
 ## 0.4.0
 - "Did the cat go?" now combines the Popur's verdict, an AI before/after photo comparison and the scale.
   Any source that sees a deposit wins, so a wrong "left without business" from the Popur no longer raises alerts.

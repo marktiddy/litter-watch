@@ -199,6 +199,32 @@ cards:
       - button.litter_box_acknowledge_alerts
 ```
 
+### Looking back at a visit
+
+- **Activity** shows every visit as a readable line, for example *Mochi used the litter box: 3 min · did business · normal stool · 4.21 kg*. Alerts are listed there too. Clicking an entry opens **Visit history**.
+- **Visit history** (a dropdown) lists the last 60 visits, newest first. Pick one and the **History cat photo** and **History litter photo** images show that visit's pictures. Its details (cat, how it was identified, weight, outcome, litter notes) appear as attributes. While the newest visit is selected, it follows new visits automatically.
+
+Dashboard card:
+
+```yaml
+type: vertical-stack
+cards:
+  - type: entities
+    entities:
+      - entity: select.litter_box_visit_history
+        name: Visit
+  - type: horizontal-stack
+    cards:
+      - type: picture-entity
+        entity: image.litter_box_history_cat_photo
+        name: Cat
+      - type: picture-entity
+        entity: image.litter_box_history_litter_photo
+        name: Litter
+```
+
+Photos are deleted after the retention period (14 days by default). After that, the visit is still listed but has no picture.
+
 ## 8. Long visits and diggers
 
 Some cats dig for minutes, so a fixed time limit gives false alarms. A visit only counts as long when **all** of these are true:
