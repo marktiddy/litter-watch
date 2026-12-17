@@ -683,3 +683,58 @@ async def test_visit_history_and_logbook(hass, freezer, camera_image):
     out = described["litter_watch_visit"](E({"entry_id": entry.entry_id, "box": "Box", **m.visits[1]}))
     assert out["message"].startswith("Solo used the litter box: 3 min")
     assert out["entity_id"] == "select.box_visit_history"
+
+
+
+async def test_stuck_popur_presence_is_cross_checked(hass, freezer, camera_image):
+    """Black cat leaves the box but the Popur keeps saying 'cat present'."""
+    box_id, ids = _popur_registry(hass)
+    looks = []
+
+    async def ask(self, prompt, images, schema, timeout=240):
+        if "cat_present" in json.dumps(schema):
+            present = looks.pop(0) if looks else True
+            return {"cat_present": present, "cat_name": "unknown", "confidence": "low"}
+        return {"new_deposit": True, "deposit_confidence": "high", "stool_visible": False,
+                "urine_clump_visible": True, "consistency": "none_visible", "blood_visible": False,
+                "abnormal": False, "notes": ""}
+
+    events = []
+    hass.bus.async_listen("litter_watch_alert", lambda e: events.append(e.data["type"]))
+    with patch("custom_components.litter_watch.ollama.OllamaClient.ask_json", ask):
+        entry = await setup(hass, cats="Mochi", popur_device=box_id, ollama_url="http://o:11434",
+                            frequent_visits_count=0)
+        m = entry.runtime_data
+
+        # 1) The Popur's own visit record (40 s) ends the visit although 'cat present' is stuck on
+        start = dt_util.utcnow()
+        hass.states.async_set(ids["cat_present"], "on"); await hass.async_block_till_done()
+        for _ in range(9):
+            await tick(hass, freezer, 10)
+        await pet_event(hass, ids, "Mochi", 4200, 40, start)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert not m.occupied
+        v = m.visits[-1]
+        assert v["duration_s"] == 40 and v["ended_by"] == "litter_box_record"
+
+        # 2) Stuck again, no Popur record: at 15 min the camera checks twice, sees an empty box
+        hass.states.async_set(ids["cat_present"], "off"); await hass.async_block_till_done()
+        await tick_plain(hass, freezer, 600)
+        hass.states.async_set(ids["cat_present"], "on"); await hass.async_block_till_done()
+        await tick_plain(hass, freezer, 5); await tick_plain(hass, freezer, 8); await tick_plain(hass, freezer, 13)  # 3 AI looks: cat there
+        looks.extend([False, False])
+        for _ in range(16):
+            await tick_plain(hass, freezer, 60)
+        await tick_plain(hass, freezer, 25)
+        assert "long_visit" not in events
+        assert not m.occupied
+        v = m.visits[-1]
+        assert v["ended_by"] == "camera_saw_empty_box" and v["duration_s"] < 120
+
+        # 3) Really still in there (camera sees the cat) -> alert
+        hass.states.async_set(ids["cat_present"], "off"); await hass.async_block_till_done()
+        await tick_plain(hass, freezer, 600)
+        hass.states.async_set(ids["cat_present"], "on"); await hass.async_block_till_done()
+        for _ in range(16):
+            await tick_plain(hass, freezer, 60)
+        assert events.count("long_visit") == 1

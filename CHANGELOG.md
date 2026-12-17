@@ -3,6 +3,13 @@
 Versions follow [semantic versioning](https://semver.org): MAJOR.MINOR.PATCH.
 Patch = fixes, minor = new features (settings keep working), major = something you need to reconfigure.
 
+## 0.5.2
+- Cross-checks a stuck "cat present" sensor (e.g. a cat sitting next to the Popur):
+  - the Popur's own visit record ends the visit at the box's measured duration;
+  - before a "still in the box" alert the camera checks twice; an empty box ends the visit instead of alerting.
+- Long-visit checks use the box's duration when LitterWatch's is clearly inflated.
+- Visits record how they ended (`ended_by`).
+
 ## 0.5.1
 - Fixes for Home Assistant's hassfest validation (no angle brackets in settings text).
 - MIT licence; GitHub Actions updated to current versions.

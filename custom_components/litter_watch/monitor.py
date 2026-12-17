@@ -151,6 +151,9 @@ class ActiveVisit:
     box_duration_s: float | None = None
     box_record_time: str | None = None
     stuck_alerted: bool = False
+    last_seen: datetime | None = None  # last time the camera AI saw a cat in the box
+    ended_by: str | None = None
+    raise_still_in_box: Callable[[], None] | None = None
 
     def cancel_timers(self) -> None:
         for cancel in self.timers:
@@ -464,7 +467,16 @@ class LitterMonitor:
         @callback
         def still_in_box(_now: datetime) -> None:
             # Only for really long stays; normal digging is judged after the visit.
-            if self._active is av:
+            if self._active is not av:
+                return
+            if self.ollama is not None:
+                self._spawn(self._confirm_still_in_box(av), "confirm still in box")
+            else:
+                raise_still_in_box()
+
+        @callback
+        def raise_still_in_box() -> None:
+            if self._active is av and not av.stuck_alerted:
                 av.stuck_alerted = True
                 cat = av.device_cat or av.ai_cat or (self.cat_names[0] if len(self.cats) == 1 else UNKNOWN_CAT)
                 minutes = self.cfg[CONF_STUCK_MINUTES]
@@ -475,6 +487,8 @@ class LitterMonitor:
                     f"{minutes:g} minutes. Worth a look: straining with little or nothing coming out "
                     "can mean a urinary blockage.",
                 )
+
+        av.raise_still_in_box = raise_still_in_box
 
         @callback
         def too_long(_now: datetime) -> None:
@@ -582,6 +596,8 @@ class LitterMonitor:
             _LOGGER.warning("%s: cat check failed: %s", self.name, err)
             return
         self.last_ai_error = None
+        if result.get("cat_present"):
+            av.last_seen = dt_util.utcnow()
         if verify:
             av.verified = bool(result.get("cat_present"))
         name = result.get("cat_name")
@@ -627,6 +643,7 @@ class LitterMonitor:
             "ai_business": None,
             "box_duration_s": av.box_duration_s,
             "box_record_time": av.box_record_time,
+            "ended_by": av.ended_by,
             "ai_cat": av.ai_cat,
             "ai_votes": [f"{n} ({c})" for n, c in av.ai_votes],
             "box_cat": av.device_cat,
@@ -893,16 +910,40 @@ class LitterMonitor:
             return
         if rec_dt is not None and any(v.get("box_record_time") == rec_dt.isoformat() for v in self.visits):
             return  # already counted (integration reload / reconnect)
-        if self._active is not None and (rec_dt is None or rec_dt >= self._active.start - timedelta(minutes=2)):
-            if cat:
-                self._active.device_cat = cat
-            if kg:
-                self._active.device_weight_kg = kg
-            if box_duration is not None:
-                self._active.box_duration_s = box_duration
-            if rec_dt is not None:
-                self._active.box_record_time = rec_dt.isoformat()
-            return
+        av = self._active
+        if av is not None and (rec_dt is None or rec_dt >= av.start - timedelta(minutes=2)):
+            previous = self.visits[-1] if self.visits else None
+            belongs_to_previous = (
+                rec_dt is not None
+                and previous is not None
+                and not previous.get("box_record_time")
+                and abs(rec_dt.timestamp() - previous["start_ts"]) < abs(rec_dt.timestamp() - av.start.timestamp())
+            )
+            if not belongs_to_previous:
+                if cat:
+                    av.device_cat = cat
+                if kg:
+                    av.device_weight_kg = kg
+                if box_duration is not None:
+                    av.box_duration_s = box_duration
+                if rec_dt is not None:
+                    av.box_record_time = rec_dt.isoformat()
+                # The box only writes a visit record once the cat has gone. If its own
+                # record says the visit was clearly shorter than what we are seeing, the
+                # "cat present" sensor is stuck: end the visit at the box's duration.
+                elapsed = (dt_util.utcnow() - av.start).total_seconds()
+                if box_duration and elapsed > box_duration + 20:
+                    av.ended_by = "litter_box_record"
+                    if self._end_timer:
+                        self._end_timer()
+                        self._end_timer = None
+                    self._pending_end = av.start + timedelta(seconds=max(box_duration, 1))
+                    _LOGGER.info(
+                        "%s: litter box record says the visit lasted %ss; ending it (presence sensor still on)",
+                        self.name, box_duration,
+                    )
+                    self._end_visit()
+                return
 
         target = None
         if rec_dt is not None:
@@ -1138,6 +1179,50 @@ class LitterMonitor:
                 "blockage, which is an emergency, especially in male cats.",
             )
 
+    async def _confirm_still_in_box(self, av: ActiveVisit) -> None:
+        """Before a 'still in the box' alert, check with the camera that a cat is really there.
+
+        Presence sensors can stick (e.g. a cat sitting next to the box). Two looks 20 s apart
+        must both show an empty box before the alert is dropped, so a dark cat that the
+        model misses once still raises the alert.
+        """
+        prompt, schema = cat_prompt([(c.name, c.description) for c in self.cats])
+        empty_looks = 0
+        for attempt in range(2):
+            if attempt:
+                await asyncio.sleep(20)
+            if self._active is not av:
+                return
+            img = await self._snapshot()
+            if img is None:
+                break
+            try:
+                small = await self.hass.async_add_executor_job(shrink_jpeg, img)
+                result = await self.ollama.ask_json(prompt, small, schema)  # type: ignore[union-attr]
+            except (OllamaError, OSError) as err:
+                self.last_ai_error = str(err)
+                break
+            if result.get("cat_present"):
+                av.last_seen = dt_util.utcnow()
+                break
+            empty_looks += 1
+        if self._active is not av:
+            return
+        if empty_looks < 2:
+            if av.raise_still_in_box:
+                av.raise_still_in_box()
+            return
+        # The camera sees an empty box: the presence sensor is stuck. End the visit
+        # shortly after the cat was last seen (or after the AI checks at the start).
+        last = av.last_seen or av.start + timedelta(seconds=30)
+        av.ended_by = "camera_saw_empty_box"
+        if self._end_timer:
+            self._end_timer()
+            self._end_timer = None
+        self._pending_end = min(dt_util.utcnow(), last + timedelta(seconds=30))
+        _LOGGER.info("%s: presence still on but the camera sees an empty box; ending the visit", self.name)
+        self._end_visit()
+
     # ---------------------------------------------------- long visits
     def typical_duration(self, cat: str | None, exclude: str | None = None) -> float | None:
         """Median visit length (s) over the last two weeks, once there is enough history."""
@@ -1155,6 +1240,9 @@ class LitterMonitor:
     def _check_long_visit(self, record: dict[str, Any]) -> None:
         """Alert only for visits that are long *for this cat* and didn't produce anything."""
         duration = record.get("duration_s")
+        box = record.get("box_duration_s")
+        if duration and box and duration > 2 * box + 120:
+            duration = box  # our presence source over-ran; the box weighed the cat in and out
         floor_min = float(self.cfg[CONF_LONG_VISIT])
         if not duration or floor_min <= 0 or record.get("long_alerted"):
             return
