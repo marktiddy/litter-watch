@@ -8,7 +8,7 @@ What it does:
 - **Works out which cat it was.** It uses the litter box's own per-pet sensors first, then weight, then AI on what the cat looks like
 - **Tracks each cat's weight** (optional), from a smart litter box such as the Popur S7 or from DIY load cells
 - **Photographs the litter after each visit.** It can ask a local AI model to flag diarrhoea, blood or hard pellets
-- **Sends health alerts** for very long visits (straining), lots of visits in a short time (cystitis or a blockage), too many visits in a day, abnormal stool, and a cat that hasn't visited for a long time
+- **Sends health alerts** for visits that are unusually long *for that cat* and produced nothing (straining), repeated unproductive visits, lots of visits in a short time (cystitis or a blockage), too many visits in a day, abnormal stool, and a cat that hasn't visited for a long time
 - **Stores long-term statistics** in Home Assistant's history and statistics, so you can chart trends
 
 > LitterWatch can tell you when something has changed. It is not a diagnosis. If a cat is straining and producing little or no urine, especially a male cat, treat it as an emergency and call your vet.
@@ -183,7 +183,52 @@ cards:
       - button.litter_box_acknowledge_alerts
 ```
 
-## 8. Housekeeping
+## 8. Long visits and diggers
+
+Some cats dig for minutes, so a fixed time limit gives false alarms. A visit only counts as long when **all** of these are true:
+
+- it's longer than **Long visit: never alert below** (8 minutes by default)
+- it's longer than **2.5 times that cat's usual visit length**. This is learned over the last 2 weeks and shown in the *usual visit length* sensor for each cat. It kicks in once the cat has 5 visits.
+- with a Popur linked, the cat **didn't do anything**. A long dig that ended with business never triggers an alert.
+
+**Did the cat actually go?** LitterWatch combines up to three sources:
+
+- the Popur's own verdict
+- the AI comparing a *before* photo with an *after* photo. The before photo is the clean litter after the last self-clean, or the litter after the previous visit.
+- the scale, on a DIY live scale (10 g or more added)
+
+If any source sees a deposit, the visit counts as productive. A visit only counts as "nothing left behind" when at least one source says so and none says otherwise. That way, a wrong "left without business" from the Popur doesn't raise alerts. Each visit shows what every source said (`litter_box_said_business`, `ai_said_business`).
+
+There's a separate live alert if a cat is **still in the box after 15 minutes** (*Alert while a cat is still in the box after*). Set it to 0 to turn it off.
+
+## 9. Where your data is kept
+
+Everything stays on your Home Assistant:
+
+| What | Where | How long |
+|---|---|---|
+| Every visit, with all its details | `/config/.storage/litter_watch.<id>` (what the sensors use) | 45 days |
+| **Permanent visit log** | `/config/litter_watch/<box>_visits.csv`, one row per visit added about 20 minutes after it (so late Popur data is included). Opens in Excel or Google Sheets. | Forever. Turn it off with *Keep a permanent visit log*. |
+| Visits per day, time in box, weights, usual visit length | Home Assistant long-term statistics (the sensors have state classes) | Forever. Use statistics-graph cards. |
+| Sensor history | Recorder database | Your recorder setting (10 days by default) |
+| Every visit and alert as an event (`litter_watch_visit`, `litter_watch_alert`) | Recorder and logbook | Your recorder setting |
+| Snapshots | `/media/litter_watch/<box>/<date>/` | 14 days by default |
+
+The CSV log is written once per visit and isn't rewritten afterwards. If you later correct a visit with `litter_watch.set_cat`, the correction appears in the sensors but not in rows that are already in the CSV.
+
+## 10. Updating and releases
+
+Versions follow MAJOR.MINOR.PATCH and are listed in `CHANGELOG.md`. To release a new version:
+
+1. Add a `## 0.4.1` section to `CHANGELOG.md` describing what changed.
+2. Run `./scripts/release.sh 0.4.1`. It sets the version in `manifest.json`, commits, tags `v0.4.1` and pushes.
+3. GitHub Actions then runs the tests, checks that the tag matches the manifest, builds `litter_watch.zip` and publishes a GitHub release using your changelog text. HACS installs that zip.
+
+Pushes and pull requests are also checked by the **Validate** workflow: the tests, hassfest (Home Assistant's own checker) and HACS validation.
+
+Home Assistant only loads integration code when it starts, so a code update needs a restart. HACS shows a **Restart required** notification you can tap to restart. Settings changes take effect immediately with no restart.
+
+## 11. Housekeeping
 
 - Press **Pause 15 min for cleaning** before you scoop or top up the litter, so it isn't counted as a visit. In live-scale mode, the weight after the pause becomes the new empty-box weight.
 - Visit history is kept for 45 days (in `.storage/litter_watch.<id>`). Long-term trends are kept in Home Assistant's statistics.

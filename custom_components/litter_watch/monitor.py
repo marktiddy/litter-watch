@@ -50,7 +50,12 @@ from .const import (
     CONF_FREQ_COUNT,
     CONF_FREQ_WINDOW,
     CONF_ID_PRIORITY,
+    CONF_CSV_LOG,
     CONF_LONG_VISIT,
+    CONF_STUCK_MINUTES,
+    LONG_VISIT_FACTOR,
+    TYPICAL_DAYS,
+    TYPICAL_MIN_VISITS,
     CONF_MAX_CAT_WEIGHT,
     CONF_MAX_DAILY,
     CONF_MIN_CAT_WEIGHT,
@@ -95,7 +100,7 @@ from .helpers import (
     parse_cats,
     to_grams,
 )
-from .ollama import STOOL_PROMPT, STOOL_SCHEMA, OllamaClient, OllamaError, cat_prompt, shrink_jpeg
+from .ollama import STOOL_COMPARE_PROMPT, STOOL_PROMPT, STOOL_SCHEMA, OllamaClient, OllamaError, cat_prompt, shrink_jpeg
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -145,6 +150,7 @@ class ActiveVisit:
     business: bool | None = None
     box_duration_s: float | None = None
     box_record_time: str | None = None
+    stuck_alerted: bool = False
 
     def cancel_timers(self) -> None:
         for cancel in self.timers:
@@ -183,6 +189,11 @@ class LitterMonitor:
         self.cat_names = [c.name for c in self.cats]
         self.presence_entity: str | None = self.cfg.get(CONF_PRESENCE) or (self.popur and self.popur.presence) or None
         self.box_cleaning = False
+        # How the litter looked before the next visit: the photo after the last visit,
+        # or after the last self-clean. Lets the AI see what is *new*.
+        self.reference_litter: bytes | None = None
+        self.reference_litter_time: datetime | None = None
+        self._clean_done_timer: CALLBACK_TYPE | None = None
         self._clean_wake = asyncio.Event()
         self._last_outcome: tuple[float, bool] | None = None
 
@@ -273,8 +284,11 @@ class LitterMonitor:
         self._unsubs.append(async_track_time_change(hass, self._on_midnight, hour=0, minute=0, second=5))
         self._unsubs.append(async_track_time_change(hass, self._on_cleanup, hour=3, minute=17, second=0))
         self._unsubs.append(async_track_time_interval(hass, self._on_hourly, timedelta(hours=1)))
+        self._unsubs.append(async_track_time_interval(hass, self._on_csv_timer, timedelta(minutes=10)))
 
     async def async_stop(self) -> None:
+        if self._clean_done_timer:
+            self._clean_done_timer()
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
@@ -446,15 +460,18 @@ class LitterMonitor:
                 av.cat_tasks.append(self._spawn(self._capture_cat(av, first), "cat snapshot"))
 
         @callback
-        def long_visit(_now: datetime) -> None:
+        def still_in_box(_now: datetime) -> None:
+            # Only for really long stays; normal digging is judged after the visit.
             if self._active is av:
+                av.stuck_alerted = True
                 cat = av.device_cat or av.ai_cat or (self.cat_names[0] if len(self.cats) == 1 else UNKNOWN_CAT)
-                minutes = self.cfg[CONF_LONG_VISIT]
+                minutes = self.cfg[CONF_STUCK_MINUTES]
                 self._alert(
                     ALERT_LONG_VISIT,
                     cat,
                     f"{cat if cat != UNKNOWN_CAT else 'A cat'} has been in {self.name} for over "
-                    f"{minutes:g} minutes. Straining can mean a urinary blockage, which is an emergency.",
+                    f"{minutes:g} minutes. Worth a look: straining with little or nothing coming out "
+                    "can mean a urinary blockage.",
                 )
 
         @callback
@@ -471,8 +488,8 @@ class LitterMonitor:
         # Several looks at the cat: one blurry or half-in-frame shot must not decide who it is.
         for delay in AI_SNAPSHOT_TIMES if self._ai_identify_enabled else (CAT_SNAPSHOT_DELAY,):
             av.timers.append(async_call_later(self.hass, delay, snap))
-        if self.cfg[CONF_LONG_VISIT]:
-            av.timers.append(async_call_later(self.hass, float(self.cfg[CONF_LONG_VISIT]) * 60, long_visit))
+        if self.cfg[CONF_STUCK_MINUTES]:
+            av.timers.append(async_call_later(self.hass, float(self.cfg[CONF_STUCK_MINUTES]) * 60, still_in_box))
         av.timers.append(async_call_later(self.hass, MAX_VISIT_SECONDS, too_long))
         self._notify()
 
@@ -603,15 +620,18 @@ class LitterMonitor:
             "stool": None,
             "cat_snapshot": None,
             "litter_snapshot": None,
-            "business": av.business,
+            "business": None,
+            "box_business": av.business,
+            "ai_business": None,
             "box_duration_s": av.box_duration_s,
             "box_record_time": av.box_record_time,
             "ai_cat": av.ai_cat,
             "ai_votes": [f"{n} ({c})" for n, c in av.ai_votes],
             "box_cat": av.device_cat,
         }
-        if record["business"] is None:
-            record["business"] = self._take_outcome(av.start.timestamp())
+        if record["box_business"] is None:
+            record["box_business"] = self._take_outcome(av.start.timestamp())
+        self._fuse_business(record)
         self._identify(record, av.device_cat, av.ai_cat)
         if av.cat_image:
             record["cat_snapshot"] = await self._save_image(av.cat_image, record, "cat")
@@ -620,7 +640,8 @@ class LitterMonitor:
         self._save()
         self._notify()
         self._check_frequency(record)
-        self._check_no_business(record["cat"])
+        if av.stuck_alerted:
+            record["long_alerted"] = True
 
         # ---- after the cat has walked away: weight settles, litter photo.
         # A self-cleaning box that starts raking cuts the wait short so the
@@ -649,6 +670,11 @@ class LitterMonitor:
                 self.baseline_g = self.current_weight_g  # litter + whatever was left behind
 
         await self._analyze_litter(record)
+        # Only now is everything known: litter box outcome, AI before/after check, scale.
+        record["analyzed"] = True
+        self._fuse_business(record)
+        self._check_no_business(record["cat"])
+        self._check_long_visit(record)
         self._save()
         self._notify()
         self.hass.bus.async_fire(EVENT_VISIT, {"entry_id": self.entry.entry_id, "box": self.name, **record})
@@ -691,16 +717,32 @@ class LitterMonitor:
         if record is not None:
             record["litter_snapshot"] = url
         self._notify()
+        before = self.reference_litter
+        fresh = self.reference_litter_time and dt_util.utcnow() - self.reference_litter_time < timedelta(hours=24)
+        if record is not None:
+            self.reference_litter, self.reference_litter_time = img, dt_util.utcnow()
         if self.ollama is None or not self.cfg[CONF_AI_STOOL]:
             return None
+        compare = before is not None and fresh
         try:
             small = await self.hass.async_add_executor_job(shrink_jpeg, img)
-            result = await self.ollama.ask_json(STOOL_PROMPT, small, STOOL_SCHEMA)
+            if compare:
+                small_before = await self.hass.async_add_executor_job(shrink_jpeg, before)
+                result = await self.ollama.ask_json(STOOL_COMPARE_PROMPT, [small_before, small], STOOL_SCHEMA)
+            else:
+                result = await self.ollama.ask_json(STOOL_PROMPT, small, STOOL_SCHEMA)
         except (OllamaError, OSError) as err:
             self.last_ai_error = str(err)
             _LOGGER.warning("%s: litter analysis failed: %s", self.name, err)
             return None
         self.last_ai_error = None
+        # Trust "nothing new" only with a before photo or a self-cleaning box.
+        ai_business = None
+        if result.get("deposit_confidence") in ("medium", "high") and (compare or self.popur):
+            ai_business = bool(result.get("new_deposit"))
+        if record is not None:
+            record["ai_business"] = ai_business
+            record["ai_compared"] = compare
         state = result.get("consistency") or "unknown"
         if result.get("blood_visible"):
             state = "blood"
@@ -909,7 +951,10 @@ class LitterMonitor:
                 "cat_snapshot": None,
                 "litter_snapshot": None,
                 "detected_by": "litter_box",
-                "business": self._take_outcome(now.timestamp()),
+                "business": None,
+                "box_business": self._take_outcome(now.timestamp()),
+                "ai_business": None,
+                "analyzed": True,
                 "box_duration_s": box_duration,
                 "box_record_time": rec_dt.isoformat() if rec_dt else None,
                 "box_cat": cat,
@@ -918,11 +963,13 @@ class LitterMonitor:
             if box_duration:
                 target["duration_s"] = box_duration
                 target["end"] = (now + timedelta(seconds=box_duration)).isoformat()
+            self._fuse_business(target)
             self._identify(target, cat, None)
             self.visits.append(target)
             self.visits.sort(key=lambda v: v["start_ts"])
             self._check_frequency(target)
             self._check_no_business(target["cat"])
+            self._check_long_visit(target)
         else:
             if box_duration is not None:
                 target["box_duration_s"] = box_duration
@@ -980,8 +1027,19 @@ class LitterMonitor:
             # Take any pending litter photo now, before the rake reaches it.
             self._clean_wake.set()
             self._clean_wake = asyncio.Event()
-        if not cleaning and self.box_cleaning and self._motion:
-            self._motion.rebase()
+        if not cleaning and self.box_cleaning:
+            if self._motion:
+                self._motion.rebase()
+            if self._clean_done_timer:
+                self._clean_done_timer()
+
+            @callback
+            def clean_photo(_now: datetime) -> None:
+                self._clean_done_timer = None
+                if not self.occupied and not self.box_cleaning:
+                    self._spawn(self._capture_reference(), "clean litter photo")
+
+            self._clean_done_timer = async_call_later(self.hass, 30, clean_photo)
         self.box_cleaning = cleaning
         self._notify()
 
@@ -994,20 +1052,47 @@ class LitterMonitor:
             return
         business = new.state == "cat_done_business"
         if self._active is not None:
-            self._active.business = business
+            self._active.business = business  # the litter box's verdict
             return
         # Visit already closed: update the latest one without an outcome.
         cutoff = (dt_util.utcnow() - timedelta(minutes=10)).timestamp()
         for visit in reversed(self.visits):
             if visit["start_ts"] < cutoff:
                 break
-            if visit.get("business") is None:
-                visit["business"] = business
+            if visit.get("box_business") is None:
+                visit["box_business"] = business
+                self._fuse_business(visit)
                 self._save()
                 self._notify()
-                self._check_no_business(visit["cat"])
+                if visit.get("analyzed"):
+                    self._check_no_business(visit["cat"])
+                    self._check_long_visit(visit)
                 return
         self._last_outcome = (time.time(), business)
+
+    async def _capture_reference(self) -> None:
+        img = await self._snapshot()
+        if img is not None and not self.occupied:
+            self.reference_litter, self.reference_litter_time = img, dt_util.utcnow()
+
+    @callback
+    def _fuse_business(self, record: dict[str, Any]) -> None:
+        """Did the cat actually go? Any positive evidence wins; 'no' needs a source and no 'yes'.
+
+        Sources: the litter box's own verdict (Popur), the AI before/after photo check,
+        and the scale (grams added). A false 'no' would raise a needless alarm, so one
+        'yes' from any source is enough.
+        """
+        votes = [record.get("box_business"), record.get("ai_business")]
+        deposit = record.get("deposit_g")
+        if deposit is not None and deposit >= 10:
+            votes.append(True)
+        if True in votes:
+            record["business"] = True
+        elif False in votes:
+            record["business"] = False
+        else:
+            record["business"] = None
 
     def _take_outcome(self, visit_ts: float) -> bool | None:
         """Use an outcome that was reported before its visit was recorded."""
@@ -1019,7 +1104,12 @@ class LitterMonitor:
 
     @property
     def has_outcome(self) -> bool:
-        return bool(self.popur and self.popur.outcome)
+        """Can we tell whether a visit produced anything?"""
+        return bool(
+            (self.popur and self.popur.outcome)
+            or (self.ollama is not None and self.cfg[CONF_AI_STOOL])
+            or (self.weight_enabled and self.weight_mode == WEIGHT_MODE_SCALE)
+        )
 
     def no_business_today(self, cat: str | None = None) -> int:
         return len([v for v in self.visits_since(dt_util.start_of_local_day(), cat) if v.get("business") is False])
@@ -1044,6 +1134,103 @@ class LitterMonitor:
                 "without producing anything. Repeated unproductive visits can mean a urinary "
                 "blockage, which is an emergency, especially in male cats.",
             )
+
+    # ---------------------------------------------------- long visits
+    def typical_duration(self, cat: str | None, exclude: str | None = None) -> float | None:
+        """Median visit length (s) over the last two weeks, once there is enough history."""
+        since = dt_util.utcnow() - timedelta(days=TYPICAL_DAYS)
+        durations = [
+            v["duration_s"]
+            for v in self.visits_since(since, None if cat in (None, UNKNOWN_CAT) else cat)
+            if v.get("duration_s") and v["id"] != exclude
+        ]
+        if len(durations) < TYPICAL_MIN_VISITS:
+            return None
+        return median(durations)
+
+    @callback
+    def _check_long_visit(self, record: dict[str, Any]) -> None:
+        """Alert only for visits that are long *for this cat* and didn't produce anything."""
+        duration = record.get("duration_s")
+        floor_min = float(self.cfg[CONF_LONG_VISIT])
+        if not duration or floor_min <= 0 or record.get("long_alerted"):
+            return
+        typical = self.typical_duration(record["cat"], exclude=record["id"])
+        threshold = max(floor_min * 60, LONG_VISIT_FACTOR * typical) if typical else floor_min * 60
+        if duration < threshold:
+            return
+        if record.get("business") is True:
+            return  # a long dig that ended with something in the box is just a fussy cat
+        record["long_alerted"] = True
+        cat = record["cat"]
+        who = cat if cat != UNKNOWN_CAT else "A cat"
+        usual = f" (usually about {typical / 60:.0f} min)" if typical else ""
+        outcome = " and nothing was left behind" if record.get("business") is False else ""
+        self._alert(
+            ALERT_LONG_VISIT,
+            cat,
+            f"{who} spent {duration / 60:.0f} minutes in {self.name}{usual}{outcome}. "
+            "Keep an eye out for straining; repeated long, unproductive visits need a vet.",
+            visit_id=record["id"],
+            image=record.get("cat_snapshot"),
+        )
+        self._save()
+
+    # ------------------------------------------------------------- CSV log
+    CSV_FIELDS = (
+        "start", "end", "duration_s", "box_duration_s", "cat", "identified_by", "ai_said",
+        "litter_box_said", "weight_kg", "deposit_g", "did_business", "box_said_business", "ai_said_business",
+        "litter", "litter_notes",
+        "detected_by", "cat_snapshot", "litter_snapshot", "visit_id",
+    )
+
+    @property
+    def csv_path(self) -> Path:
+        return Path(self.hass.config.path(DOMAIN)) / f"{slugify(self.name)}_visits.csv"
+
+    async def _export_settled_visits(self) -> None:
+        """Append visits that can no longer change (20 min old) to a permanent CSV file."""
+        if not self.cfg.get(CONF_CSV_LOG):
+            return
+        cutoff = (dt_util.utcnow() - timedelta(minutes=20)).timestamp()
+        rows = []
+        for v in self.visits:
+            if v.get("logged") or v["start_ts"] > cutoff:
+                continue
+            stool = v.get("stool") or {}
+            local = lambda iso: dt_util.as_local(dt_util.parse_datetime(iso)).strftime("%Y-%m-%d %H:%M:%S") if iso else ""
+            rows.append([
+                local(v.get("start")), local(v.get("end")), v.get("duration_s"), v.get("box_duration_s"),
+                v.get("cat"), v.get("cat_source"), v.get("ai_cat"), v.get("box_cat"), v.get("weight_kg"),
+                v.get("deposit_g"), v.get("business"), v.get("box_business"), v.get("ai_business"),
+                stool.get("state"), stool.get("notes"),
+                v.get("detected_by", "litter_watch"), v.get("cat_snapshot"), v.get("litter_snapshot"), v["id"],
+            ])
+            v["logged"] = True
+        if not rows:
+            return
+        path = self.csv_path
+
+        def write() -> None:
+            import csv
+
+            path.parent.mkdir(parents=True, exist_ok=True)
+            new = not path.exists()
+            with path.open("a", newline="", encoding="utf-8") as fh:
+                writer = csv.writer(fh)
+                if new:
+                    writer.writerow(self.CSV_FIELDS)
+                writer.writerows(["" if x is None else x for x in row] for row in rows)
+
+        try:
+            await self.hass.async_add_executor_job(write)
+        except OSError as err:
+            _LOGGER.warning("Could not write %s: %s", path, err)
+            for v in self.visits:
+                if v["id"] in {r[-1] for r in rows}:
+                    v.pop("logged", None)
+            return
+        self._save()
 
     # ------------------------------------------------------------- alerts
     def _recent_alert(self, kind: str, cat: str, within: timedelta) -> bool:
@@ -1140,6 +1327,10 @@ class LitterMonitor:
             _LOGGER.warning("Notification via %s.%s failed: %s", domain, service, err)
 
     # --------------------------------------------------------- schedules
+    @callback
+    def _on_csv_timer(self, _now: datetime) -> None:
+        self._spawn(self._export_settled_visits(), "csv log")
+
     @callback
     def _on_midnight(self, _now: datetime) -> None:
         self._notify()

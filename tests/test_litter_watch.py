@@ -178,7 +178,8 @@ async def test_sensor_visit_with_ai(hass, freezer, camera_image):
             answers.append("cat")
             return {"cat_present": True, "cat_name": "Bean"}
         answers.append("stool")
-        return {"stool_visible": True, "urine_clump_visible": False, "consistency": "diarrhea",
+        return {"new_deposit": True, "deposit_confidence": "high",
+                "stool_visible": True, "urine_clump_visible": False, "consistency": "diarrhea",
                 "blood_visible": False, "abnormal": True, "notes": "Liquid stool"}
 
     with patch("custom_components.litter_watch.ollama.OllamaClient.ask_json", ask):
@@ -283,7 +284,7 @@ async def test_alerts_long_and_frequent(hass, freezer, camera_image):
     events = []
     hass.bus.async_listen("litter_watch_alert", lambda e: events.append(e.data["type"]))
     entry = await setup(hass, presence_entity="binary_sensor.cat_present", cats="Solo",
-                        frequent_visits_count=3, long_visit_minutes=2)
+                        frequent_visits_count=3, still_in_box_minutes=2)
     for _ in range(3):
         await visit(hass, freezer, seconds=20)
         await tick(hass, freezer, 60)
@@ -545,3 +546,100 @@ async def test_ollama_think_fallback(hass, aioclient_mock):
     assert await c2.ask_json("p", b"x", {"type": "object"}) == {"b": 2}
     assert await c2.ask_json("p", b"x", {"type": "object"}) == {"b": 2}
     assert calls == [True, False, False]  # remembers that thinking is unsupported
+
+
+
+async def test_long_visits_are_judged_per_cat_and_outcome(hass, freezer, camera_image):
+    box_id, ids = _popur_registry(hass)
+    events = []
+    hass.bus.async_listen("litter_watch_alert", lambda e: events.append(e.data["type"]))
+    entry = await setup(hass, cats="Mochi", popur_device=box_id, long_visit_minutes=3,
+                        frequent_visits_count=0, no_business_count=0)
+    m = entry.runtime_data
+    # A digger: 6-minute visits that end with business -> never an alert
+    for _ in range(5):
+        start = await popur_visit(hass, freezer, ids, seconds=360, business=True)
+        await tick(hass, freezer, 45)
+        await pet_event(hass, ids, "Mochi", 4200, 360, start)
+        await tick(hass, freezer, 3 * 3600)
+    assert "long_visit" not in events
+    assert hass.states.get("sensor.box_mochi_usual_visit_length").state == "6.0"
+    # 10 minutes with nothing produced: over 3 min, but under 2.5 x 6 min usual -> still no alert
+    await popur_visit(hass, freezer, ids, seconds=600, business=False)
+    assert "long_visit" not in events
+    # 16 minutes with nothing produced -> alert (the live 15 min "still in box" one fires first)
+    await tick(hass, freezer, 3600)
+    await popur_visit(hass, freezer, ids, seconds=16 * 60, business=False)
+    assert events.count("long_visit") == 1  # live alert, end-of-visit check doesn't repeat it
+
+
+async def test_long_visit_without_history(hass, freezer, camera_image):
+    hass.states.async_set("binary_sensor.cat_present", "off")
+    events = []
+    hass.bus.async_listen("litter_watch_alert", lambda e: events.append(e.data["message"]))
+    entry = await setup(hass, presence_entity="binary_sensor.cat_present", cats="Solo",
+                        long_visit_minutes=8, frequent_visits_count=0)
+    await visit(hass, freezer, seconds=7 * 60)
+    assert events == []
+    await visit(hass, freezer, seconds=9 * 60)
+    assert len(events) == 1 and "9 minutes" in events[0]
+
+
+async def test_csv_log(hass, freezer, camera_image):
+    hass.states.async_set("binary_sensor.cat_present", "off")
+    entry = await setup(hass, presence_entity="binary_sensor.cat_present", cats="Solo")
+    m = entry.runtime_data
+    import os
+    if os.path.exists(m.csv_path):
+        os.remove(m.csv_path)
+    await visit(hass, freezer)
+    await m._export_settled_visits()
+    assert not os.path.exists(m.csv_path)  # too fresh, may still change
+    await tick(hass, freezer, 25 * 60)
+    await m._export_settled_visits()
+    await m._export_settled_visits()  # idempotent
+    rows = open(m.csv_path).read().strip().splitlines()
+    assert rows[0].startswith("start,end,duration_s") and len(rows) == 2 and ",Solo,single," in rows[1]
+    os.remove(m.csv_path)
+
+
+
+async def test_business_combines_popur_and_ai(hass, freezer, camera_image):
+    """The Popur's 'left without business' is overruled when the AI sees a new clump."""
+    box_id, ids = _popur_registry(hass)
+    answers = iter([True, False, False])  # AI: new deposit? per visit
+    seen = []
+
+    async def ask(self, prompt, images, schema, timeout=240):
+        if "cat_present" in json.dumps(schema):
+            return {"cat_present": True, "cat_name": "unknown", "confidence": "low"}
+        seen.append(len(images) if isinstance(images, list) else 1)
+        return {"new_deposit": next(answers), "deposit_confidence": "high", "stool_visible": False,
+                "urine_clump_visible": True, "consistency": "none_visible", "blood_visible": False,
+                "abnormal": False, "notes": ""}
+
+    events = []
+    hass.bus.async_listen("litter_watch_alert", lambda e: events.append(e.data["type"]))
+    with patch("custom_components.litter_watch.ollama.OllamaClient.ask_json", ask):
+        entry = await setup(hass, cats="Mochi", popur_device=box_id, ollama_url="http://o:11434",
+                            no_business_count=2, frequent_visits_count=0)
+        m = entry.runtime_data
+        # 1: Popur says "left", AI sees a new clump -> did go
+        await popur_visit(hass, freezer, ids, business=False)
+        v = m.visits[0]
+        assert (v["box_business"], v["ai_business"], v["business"]) == (False, True, True)
+        assert seen == [1]  # no 'before' photo yet: single-image check (trusted: self-cleaning box)
+        # Popur cleans; the clean litter becomes the 'before' photo
+        hass.states.async_set(ids["cleaning"], "on"); await hass.async_block_till_done()
+        await tick(hass, freezer, 60)
+        hass.states.async_set(ids["cleaning"], "off"); await hass.async_block_till_done()
+        await tick(hass, freezer, 31)
+        assert m.reference_litter is not None
+        # 2 and 3: both sources say nothing -> two unproductive visits -> alert
+        for _ in range(2):
+            await tick(hass, freezer, 300)
+            await popur_visit(hass, freezer, ids, business=False)
+        assert seen[1:] == [2, 2]  # before/after comparison
+        assert [v["business"] for v in m.visits] == [True, False, False]
+        assert events.count("no_business") == 1
+    assert hass.states.get("sensor.box_visits_without_business_today").state == "2"

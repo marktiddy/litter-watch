@@ -52,7 +52,12 @@ CONF_ANALYSIS_DELAY = "analysis_delay"
 # --- alerts section ----------------------------------------------------------
 SECTION_ALERTS = "alerts"
 CONF_NOTIFY = "notify_service"
-CONF_LONG_VISIT = "long_visit_minutes"
+CONF_LONG_VISIT = "long_visit_minutes"  # floor for the "unusually long" check
+CONF_STUCK_MINUTES = "still_in_box_minutes"  # live alert while the cat is still in there
+CONF_CSV_LOG = "csv_log"
+LONG_VISIT_FACTOR = 2.5  # this many times the cat's usual visit length
+TYPICAL_DAYS = 14
+TYPICAL_MIN_VISITS = 5
 CONF_FREQ_COUNT = "frequent_visits_count"
 CONF_FREQ_WINDOW = "frequent_visits_window"
 CONF_MAX_DAILY = "max_daily_visits"
@@ -87,12 +92,14 @@ SECTIONS: dict[str, list[str]] = {
     SECTION_ALERTS: [
         CONF_NOTIFY,
         CONF_LONG_VISIT,
+        CONF_STUCK_MINUTES,
         CONF_FREQ_COUNT,
         CONF_FREQ_WINDOW,
         CONF_NO_BUSINESS_COUNT,
         CONF_MAX_DAILY,
         CONF_NO_VISIT_HOURS,
         CONF_RETENTION,
+        CONF_CSV_LOG,
     ],
 }
 
@@ -124,7 +131,9 @@ DEFAULTS: dict = {
     CONF_AI_STOOL: True,
     CONF_ANALYSIS_DELAY: 15,
     CONF_NOTIFY: None,
-    CONF_LONG_VISIT: 4.0,
+    CONF_LONG_VISIT: 8.0,
+    CONF_STUCK_MINUTES: 15.0,
+    CONF_CSV_LOG: True,
     CONF_FREQ_COUNT: 4,
     CONF_FREQ_WINDOW: 60,
     CONF_NO_BUSINESS_COUNT: 3,

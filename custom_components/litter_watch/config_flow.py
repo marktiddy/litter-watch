@@ -23,7 +23,9 @@ from .const import (
     CONF_FREQ_COUNT,
     CONF_FREQ_WINDOW,
     CONF_ID_PRIORITY,
+    CONF_CSV_LOG,
     CONF_LONG_VISIT,
+    CONF_STUCK_MINUTES,
     CONF_MAX_CAT_WEIGHT,
     CONF_MAX_DAILY,
     CONF_MIN_CAT_WEIGHT,
@@ -140,13 +142,15 @@ def build_schema(cur: dict[str, Any], include_name: bool) -> vol.Schema:
     alerts = vol.Schema(
         {
             _opt(CONF_NOTIFY, c): sel.TextSelector(),
-            vol.Required(CONF_LONG_VISIT, default=c[CONF_LONG_VISIT]): _num(0, 30, 0.5, "min"),
+            vol.Required(CONF_LONG_VISIT, default=c[CONF_LONG_VISIT]): _num(0, 60, 0.5, "min"),
+            vol.Required(CONF_STUCK_MINUTES, default=c[CONF_STUCK_MINUTES]): _num(0, 120, 1, "min"),
             vol.Required(CONF_FREQ_COUNT, default=c[CONF_FREQ_COUNT]): _num(0, 20, 1),
             vol.Required(CONF_FREQ_WINDOW, default=c[CONF_FREQ_WINDOW]): _num(10, 360, 5, "min"),
             vol.Required(CONF_NO_BUSINESS_COUNT, default=c[CONF_NO_BUSINESS_COUNT]): _num(0, 20, 1),
             vol.Required(CONF_MAX_DAILY, default=c[CONF_MAX_DAILY]): _num(0, 50, 1),
             vol.Required(CONF_NO_VISIT_HOURS, default=c[CONF_NO_VISIT_HOURS]): _num(0, 96, 1, "h"),
             vol.Required(CONF_RETENTION, default=c[CONF_RETENTION]): _num(1, 365, 1, "days"),
+            vol.Required(CONF_CSV_LOG, default=c[CONF_CSV_LOG]): sel.BooleanSelector(),
         }
     )
     fields[vol.Required(SECTION_DETECTION)] = section(detection, {"collapsed": True})

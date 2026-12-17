@@ -1,0 +1,29 @@
+# Changelog
+
+Versions follow [semantic versioning](https://semver.org): MAJOR.MINOR.PATCH.
+Patch = fixes, minor = new features (settings keep working), major = something you need to reconfigure.
+
+## 0.4.0
+- "Did the cat go?" now combines the Popur's verdict, an AI before/after photo comparison and the scale.
+  Any source that sees a deposit wins, so a wrong "left without business" from the Popur no longer raises alerts.
+- The clean litter after a Popur self-clean is photographed and used as the "before" picture.
+- Visit attributes and the CSV log show what each source said (`litter_box_said_business`, `ai_said_business`).
+- Releases are built and tested by GitHub Actions; HACS installs the release zip.
+
+## 0.3.2
+- Long-visit alerts are judged per cat (2.5× its usual visit length, 8 min floor) and ignore long digs that produced something.
+- "Still in the box" live alert moved to 15 minutes.
+- Permanent CSV visit log; per-cat "usual visit length" sensor.
+
+## 0.3.1
+- qwen3.5 as default model; thinking switched off for speed. Integration icon.
+
+## 0.3.0
+- Camera AI decides which cat it was (3 snapshots, majority vote, reference photos); litter box and weight are fallbacks.
+- `litter_watch.set_cat` and `litter_watch.save_reference_photo` actions.
+
+## 0.2.0
+- Direct Popur S7 link: presence, pets, per-pet visit events, business outcome, cleaning.
+
+## 0.1.0
+- First version.

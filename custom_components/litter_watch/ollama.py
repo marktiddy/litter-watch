@@ -175,21 +175,35 @@ def cat_prompt(
     return "\n".join(lines), schema
 
 
-STOOL_PROMPT = """This image shows the inside of a cat litter box shortly after a cat used it.
-Look carefully at the litter surface and describe only what is visible.
-- stool_visible: is any faeces visible (partly buried counts)?
-- urine_clump_visible: is a urine clump or wet patch visible?
-- consistency: the faeces consistency. Use "none_visible" if there is no faeces,
-  "normal" for formed logs, "soft" for soft/unformed, "diarrhea" for liquid or puddled,
-  "hard_pellets" for small hard dry balls.
+_STOOL_FIELDS = """- new_deposit: did the cat leave anything NEW on this visit: a urine clump, wet or dark
+  patch, or faeces (partly buried counts)? Scratched or moved litter on its own does NOT count.
+- deposit_confidence: how sure you are about new_deposit (low, medium or high).
+- stool_visible: is any new faeces visible?
+- urine_clump_visible: is a new urine clump or wet patch visible?
+- consistency: the new faeces. "none_visible" if there is none, "normal" for formed logs,
+  "soft" for soft/unformed, "diarrhea" for liquid or puddled, "hard_pellets" for small hard dry balls.
 - blood_visible: red blood or very dark tarry stool visible?
 - abnormal: true if anything looks unhealthy (diarrhoea, blood, mucus, worms, hard pellets,
   unusually large amount, vomit, foreign objects).
 - notes: one short sentence with what you see. Do not guess about things you cannot see."""
 
+STOOL_PROMPT = (
+    "This image shows the inside of a cat litter box shortly after a cat used it. "
+    "The box is normally clean before each visit.\n"
+    "Look carefully at the litter surface and describe only what is visible.\n" + _STOOL_FIELDS
+)
+
+STOOL_COMPARE_PROMPT = (
+    "Image 1 shows a cat litter box BEFORE a cat's visit. Image 2 shows the same box AFTER the visit.\n"
+    "Compare them. Only things that are in image 2 but not in image 1 count as new. "
+    "Describe only what is visible.\n" + _STOOL_FIELDS
+)
+
 STOOL_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
+        "new_deposit": {"type": "boolean"},
+        "deposit_confidence": {"type": "string", "enum": ["low", "medium", "high"]},
         "stool_visible": {"type": "boolean"},
         "urine_clump_visible": {"type": "boolean"},
         "consistency": {
@@ -201,6 +215,8 @@ STOOL_SCHEMA: dict[str, Any] = {
         "notes": {"type": "string"},
     },
     "required": [
+        "new_deposit",
+        "deposit_confidence",
         "stool_visible",
         "urine_clump_visible",
         "consistency",

@@ -78,17 +78,22 @@
             "description": "Set any number to 0 to turn that alert off.",
             "data": {
               "notify_service": "Notify service (optional)",
-              "long_visit_minutes": "Alert when a visit lasts longer than",
+              "long_visit_minutes": "Long visit: never alert below",
               "frequent_visits_count": "Alert after this many visits…",
               "frequent_visits_window": "…within",
               "max_daily_visits": "Alert when a cat visits more than this per day",
               "no_visit_hours": "Alert when a cat hasn't visited for",
               "snapshot_retention_days": "Keep snapshots for",
-              "no_business_count": "Alert after this many visits without business… (Popur)"
+              "no_business_count": "Alert after this many visits without business… (Popur)",
+              "still_in_box_minutes": "Alert while a cat is still in the box after",
+              "csv_log": "Keep a permanent visit log (CSV)"
             },
             "data_description": {
               "notify_service": "e.g. notify.mobile_app_pixel_8. Leave empty for Home Assistant notifications.",
-              "no_business_count": "Uses the same time window as the frequent-visits alert. Needs a litter box that reports whether the cat did anything, such as the Popur S7."
+              "no_business_count": "Uses the same time window as the frequent-visits alert. Needs a litter box that reports whether the cat did anything, such as the Popur S7.",
+              "long_visit_minutes": "A visit only counts as long when it is over this AND over 2.5× that cat's usual visit length (learned over 2 weeks). With a Popur linked, long visits that ended with business are ignored, so digging is fine.",
+              "still_in_box_minutes": "Live alert for very long stays. 0 turns it off.",
+              "csv_log": "Every visit is appended to /config/litter_watch/<box>_visits.csv, about 20 minutes after it, for spreadsheets."
             }
           }
         }
@@ -182,17 +187,22 @@
             "description": "Set any number to 0 to turn that alert off.",
             "data": {
               "notify_service": "Notify service (optional)",
-              "long_visit_minutes": "Alert when a visit lasts longer than",
+              "long_visit_minutes": "Long visit: never alert below",
               "frequent_visits_count": "Alert after this many visits…",
               "frequent_visits_window": "…within",
               "max_daily_visits": "Alert when a cat visits more than this per day",
               "no_visit_hours": "Alert when a cat hasn't visited for",
               "snapshot_retention_days": "Keep snapshots for",
-              "no_business_count": "Alert after this many visits without business… (Popur)"
+              "no_business_count": "Alert after this many visits without business… (Popur)",
+              "still_in_box_minutes": "Alert while a cat is still in the box after",
+              "csv_log": "Keep a permanent visit log (CSV)"
             },
             "data_description": {
               "notify_service": "e.g. notify.mobile_app_pixel_8. Leave empty for Home Assistant notifications.",
-              "no_business_count": "Uses the same time window as the frequent-visits alert. Needs a litter box that reports whether the cat did anything, such as the Popur S7."
+              "no_business_count": "Uses the same time window as the frequent-visits alert. Needs a litter box that reports whether the cat did anything, such as the Popur S7.",
+              "long_visit_minutes": "A visit only counts as long when it is over this AND over 2.5× that cat's usual visit length (learned over 2 weeks). With a Popur linked, long visits that ended with business are ignored, so digging is fine.",
+              "still_in_box_minutes": "Live alert for very long stays. 0 turns it off.",
+              "csv_log": "Every visit is appended to /config/litter_watch/<box>_visits.csv, about 20 minutes after it, for spreadsheets."
             }
           }
         }

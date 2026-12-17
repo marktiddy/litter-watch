@@ -36,6 +36,8 @@ def _visit_attrs(visit: dict[str, Any] | None) -> dict[str, Any]:
         "weight_kg": visit.get("weight_kg"),
         "deposit_g": visit.get("deposit_g"),
         "did_business": visit.get("business"),
+        "litter_box_said_business": visit.get("box_business"),
+        "ai_said_business": visit.get("ai_business"),
         "box_duration_s": visit.get("box_duration_s"),
         "detected_by": visit.get("detected_by", "litter_watch"),
         "litter": stool.get("state"),
@@ -211,6 +213,14 @@ def _build(monitor: LitterMonitor) -> list[SensorEntity]:
                 device_class=SensorDeviceClass.TIMESTAMP,
             ),
         ]
+        entities.append(
+            LitterSensor(
+                monitor, "typical_duration", "usual visit length",
+                lambda m, c: round(t / 60, 1) if (t := m.typical_duration(c)) else None, cat=n,
+                icon="mdi:timer-sand", device_class=SensorDeviceClass.DURATION,
+                state_class=SensorStateClass.MEASUREMENT, native_unit_of_measurement=UnitOfTime.MINUTES,
+            )
+        )
         if monitor.has_outcome:
             entities.append(
                 LitterSensor(
