@@ -1,0 +1,14 @@
+{
+  "domain": "litter_watch",
+  "name": "LitterWatch",
+  "after_dependencies": ["media_source", "notify", "persistent_notification", "popur_s7"],
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": ["camera", "image"],
+  "documentation": "https://github.com/your-github-name/litter-watch",
+  "integration_type": "device",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/your-github-name/litter-watch/issues",
+  "requirements": [],
+  "version": "0.3.0"
+}

@@ -1,0 +1,263 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Add a litter box",
+        "description": "Pick the camera that watches the box. Everything else is optional and can be changed later.",
+        "data": {
+          "name": "Name",
+          "camera_entity": "Camera",
+          "presence_entity": "Occupancy / cat present sensor (optional)",
+          "cats": "Cats",
+          "popur_device": "Popur S7 litter box (optional)"
+        },
+        "data_description": {
+          "name": "What this litter box is called, e.g. \"Upstairs box\".",
+          "camera_entity": "Camera pointing down into the litter box. Used for snapshots, AI checks and (optionally) motion detection.",
+          "presence_entity": "Leave empty when a Popur S7 is linked above (its 'Cat present' sensor is used). Otherwise: a Frigate 'cat occupancy' sensor, an mmWave sensor, or any on/off sensor. Leave empty to use the scale or camera.",
+          "cats": "Optional with a linked Popur: its pets are added automatically, so only add a line to give a pet a description for the AI. Format, one cat per line:  Name | weight in kg | looks like | entities that report this cat\nExample:  Mochi | 4.2 | grey tabby with white paws\nThe name must match the pet's name in the Popur app.",
+          "popur_device": "If you use the Popur S7 integration, pick the litter box here. LitterWatch then uses its 'Cat present' sensor for visits, its per-pet visit events to tell your cats apart (cats are added automatically from the Popur app), whether each visit produced anything, and its cleaning state so the litter photo is taken before the rake runs."
+        },
+        "sections": {
+          "detection": {
+            "name": "Visit detection",
+            "description": "Fine-tune how visits are recognised.",
+            "data": {
+              "presence_off_delay": "Visit end delay",
+              "min_visit_seconds": "Ignore visits shorter than",
+              "camera_motion": "Use camera motion when there is no sensor",
+              "camera_poll_interval": "Camera check interval",
+              "camera_sensitivity": "Camera sensitivity (changed area)"
+            },
+            "data_description": {
+              "presence_off_delay": "How long the sensor must stay off before the visit counts as finished (cats step out and back in).",
+              "min_visit_seconds": "Filters out cats walking past or sniffing.",
+              "camera_motion": "Fallback only. A dedicated occupancy sensor is far more reliable.",
+              "camera_sensitivity": "Percentage of the picture that must differ from the empty box. Lower = more sensitive."
+            }
+          },
+          "weight": {
+            "name": "Weight tracking (optional)",
+            "description": "Use a weight reading to identify cats and track their weight.",
+            "data": {
+              "weight_enabled": "Enable weight tracking",
+              "weight_entity": "Weight sensor",
+              "weight_mode": "What the sensor measures",
+              "min_cat_weight": "Lightest cat",
+              "max_cat_weight": "Heaviest cat",
+              "weight_tolerance": "Match tolerance"
+            },
+            "data_description": {
+              "weight_entity": "Leave empty with a linked Popur S7 to use its 'Cat weight' sensor. DIY: the load-cell sensor under the box. Any unit (g, kg, lb) works.",
+              "weight_tolerance": "How close a reading must be to a cat's known weight to identify it."
+            }
+          },
+          "ai": {
+            "name": "Local AI (Ollama)",
+            "description": "Optional. Leave the URL empty to run without AI. {error_detail} {models}",
+            "data": {
+              "ollama_url": "Ollama URL",
+              "ollama_model": "Vision model",
+              "ai_verify_visits": "Confirm a cat is really there",
+              "ai_identify_cats": "Identify cats from their looks",
+              "ai_analyze_stool": "Check the litter after each visit",
+              "analysis_delay": "Wait before checking the litter",
+              "identify_priority": "Who decides which cat it was"
+            },
+            "data_description": {
+              "ollama_url": "e.g. http://192.168.1.50:11434",
+              "ollama_model": "A vision model you have pulled, e.g. qwen2.5vl:7b, gemma3:12b or llama3.2-vision.",
+              "ai_verify_visits": "Drops false detections (shadows, you scooping).",
+              "ai_identify_cats": "Takes 3 snapshots per visit and votes. Give each cat a 'looks like' description, and for best results put a clear photo of each cat in /media/litter_watch/reference/<name>.jpg.",
+              "analysis_delay": "Time for the cat to walk off. Keep it shorter than your self-cleaning box's clean delay so the photo is taken before it rakes.",
+              "identify_priority": "Camera AI first is best when your cats weigh about the same: the litter box (Popur included) tells pets apart by weight. The others are only used when the AI is unsure."
+            }
+          },
+          "alerts": {
+            "name": "Alerts",
+            "description": "Set any number to 0 to turn that alert off.",
+            "data": {
+              "notify_service": "Notify service (optional)",
+              "long_visit_minutes": "Alert when a visit lasts longer than",
+              "frequent_visits_count": "Alert after this many visits…",
+              "frequent_visits_window": "…within",
+              "max_daily_visits": "Alert when a cat visits more than this per day",
+              "no_visit_hours": "Alert when a cat hasn't visited for",
+              "snapshot_retention_days": "Keep snapshots for",
+              "no_business_count": "Alert after this many visits without business… (Popur)"
+            },
+            "data_description": {
+              "notify_service": "e.g. notify.mobile_app_pixel_8. Leave empty for Home Assistant notifications.",
+              "no_business_count": "Uses the same time window as the frequent-visits alert. Needs a litter box that reports whether the cat did anything, such as the Popur S7."
+            }
+          }
+        }
+      }
+    },
+    "error": {
+      "invalid_cats": "Cat list problem: {error_detail}",
+      "weight_entity_required": "Pick a weight sensor (or link a Popur S7), or turn weight tracking off.",
+      "weight_range": "The lightest cat weight must be below the heaviest.",
+      "cannot_connect": "Could not reach Ollama: {error_detail}",
+      "model_not_found": "That model is not installed in Ollama. Installed: {models}. Run 'ollama pull <model>' or pick one of these.",
+      "notify_not_found": "That notify service does not exist."
+    },
+    "abort": {
+      "already_configured": "This camera is already monitoring a litter box."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Litter box settings",
+        "data": {
+          "camera_entity": "Camera",
+          "presence_entity": "Occupancy / cat present sensor (optional)",
+          "cats": "Cats",
+          "popur_device": "Popur S7 litter box (optional)"
+        },
+        "data_description": {
+          "camera_entity": "Camera pointing down into the litter box. Used for snapshots, AI checks and (optionally) motion detection.",
+          "presence_entity": "Leave empty when a Popur S7 is linked above (its 'Cat present' sensor is used). Otherwise: a Frigate 'cat occupancy' sensor, an mmWave sensor, or any on/off sensor. Leave empty to use the scale or camera.",
+          "cats": "Optional with a linked Popur: its pets are added automatically, so only add a line to give a pet a description for the AI. Format, one cat per line:  Name | weight in kg | looks like | entities that report this cat\nExample:  Mochi | 4.2 | grey tabby with white paws\nThe name must match the pet's name in the Popur app.",
+          "popur_device": "If you use the Popur S7 integration, pick the litter box here. LitterWatch then uses its 'Cat present' sensor for visits, its per-pet visit events to tell your cats apart (cats are added automatically from the Popur app), whether each visit produced anything, and its cleaning state so the litter photo is taken before the rake runs."
+        },
+        "sections": {
+          "detection": {
+            "name": "Visit detection",
+            "description": "Fine-tune how visits are recognised.",
+            "data": {
+              "presence_off_delay": "Visit end delay",
+              "min_visit_seconds": "Ignore visits shorter than",
+              "camera_motion": "Use camera motion when there is no sensor",
+              "camera_poll_interval": "Camera check interval",
+              "camera_sensitivity": "Camera sensitivity (changed area)"
+            },
+            "data_description": {
+              "presence_off_delay": "How long the sensor must stay off before the visit counts as finished (cats step out and back in).",
+              "min_visit_seconds": "Filters out cats walking past or sniffing.",
+              "camera_motion": "Fallback only. A dedicated occupancy sensor is far more reliable.",
+              "camera_sensitivity": "Percentage of the picture that must differ from the empty box. Lower = more sensitive."
+            }
+          },
+          "weight": {
+            "name": "Weight tracking (optional)",
+            "description": "Use a weight reading to identify cats and track their weight.",
+            "data": {
+              "weight_enabled": "Enable weight tracking",
+              "weight_entity": "Weight sensor",
+              "weight_mode": "What the sensor measures",
+              "min_cat_weight": "Lightest cat",
+              "max_cat_weight": "Heaviest cat",
+              "weight_tolerance": "Match tolerance"
+            },
+            "data_description": {
+              "weight_entity": "Leave empty with a linked Popur S7 to use its 'Cat weight' sensor. DIY: the load-cell sensor under the box. Any unit (g, kg, lb) works.",
+              "weight_tolerance": "How close a reading must be to a cat's known weight to identify it."
+            }
+          },
+          "ai": {
+            "name": "Local AI (Ollama)",
+            "description": "Optional. Leave the URL empty to run without AI. {error_detail} {models}",
+            "data": {
+              "ollama_url": "Ollama URL",
+              "ollama_model": "Vision model",
+              "ai_verify_visits": "Confirm a cat is really there",
+              "ai_identify_cats": "Identify cats from their looks",
+              "ai_analyze_stool": "Check the litter after each visit",
+              "analysis_delay": "Wait before checking the litter",
+              "identify_priority": "Who decides which cat it was"
+            },
+            "data_description": {
+              "ollama_url": "e.g. http://192.168.1.50:11434",
+              "ollama_model": "A vision model you have pulled, e.g. qwen2.5vl:7b, gemma3:12b or llama3.2-vision.",
+              "ai_verify_visits": "Drops false detections (shadows, you scooping).",
+              "ai_identify_cats": "Takes 3 snapshots per visit and votes. Give each cat a 'looks like' description, and for best results put a clear photo of each cat in /media/litter_watch/reference/<name>.jpg.",
+              "analysis_delay": "Time for the cat to walk off. Keep it shorter than your self-cleaning box's clean delay so the photo is taken before it rakes.",
+              "identify_priority": "Camera AI first is best when your cats weigh about the same: the litter box (Popur included) tells pets apart by weight. The others are only used when the AI is unsure."
+            }
+          },
+          "alerts": {
+            "name": "Alerts",
+            "description": "Set any number to 0 to turn that alert off.",
+            "data": {
+              "notify_service": "Notify service (optional)",
+              "long_visit_minutes": "Alert when a visit lasts longer than",
+              "frequent_visits_count": "Alert after this many visits…",
+              "frequent_visits_window": "…within",
+              "max_daily_visits": "Alert when a cat visits more than this per day",
+              "no_visit_hours": "Alert when a cat hasn't visited for",
+              "snapshot_retention_days": "Keep snapshots for",
+              "no_business_count": "Alert after this many visits without business… (Popur)"
+            },
+            "data_description": {
+              "notify_service": "e.g. notify.mobile_app_pixel_8. Leave empty for Home Assistant notifications.",
+              "no_business_count": "Uses the same time window as the frequent-visits alert. Needs a litter box that reports whether the cat did anything, such as the Popur S7."
+            }
+          }
+        }
+      }
+    },
+    "error": {
+      "invalid_cats": "Cat list problem: {error_detail}",
+      "weight_entity_required": "Pick a weight sensor (or link a Popur S7), or turn weight tracking off.",
+      "weight_range": "The lightest cat weight must be below the heaviest.",
+      "cannot_connect": "Could not reach Ollama: {error_detail}",
+      "model_not_found": "That model is not installed in Ollama. Installed: {models}. Run 'ollama pull <model>' or pick one of these.",
+      "notify_not_found": "That notify service does not exist."
+    }
+  },
+  "selector": {
+    "weight_mode": {
+      "options": {
+        "cat_weight": "Cat's weight after each visit (Popur S7, Litter-Robot, etc.)",
+        "scale": "Live weight of the whole box (DIY load cells)"
+      }
+    },
+    "identify_priority": {
+      "options": {
+        "ai": "Camera AI first (best for cats of similar weight)",
+        "litter_box": "Litter box's own pet detection first",
+        "weight": "Weight first"
+      }
+    }
+  },
+  "services": {
+    "set_cat": {
+      "name": "Correct a visit's cat",
+      "description": "Fix which cat made a visit. Defaults to the latest visit.",
+      "fields": {
+        "cat": {
+          "name": "Cat",
+          "description": "Name of the cat."
+        },
+        "visit_id": {
+          "name": "Visit id",
+          "description": "Leave empty for the latest visit (see the 'Last visit' sensor)."
+        },
+        "box": {
+          "name": "Litter box",
+          "description": "Only needed with more than one litter box."
+        },
+        "save_as_reference": {
+          "name": "Save as reference photo",
+          "description": "Also use this visit's snapshot as the cat's reference photo for the AI."
+        }
+      }
+    },
+    "save_reference_photo": {
+      "name": "Save reference photo",
+      "description": "Use the last cat snapshot as this cat's reference photo for the AI.",
+      "fields": {
+        "cat": {
+          "name": "Cat",
+          "description": "Name of the cat in the last snapshot."
+        },
+        "box": {
+          "name": "Litter box",
+          "description": "Only needed with more than one litter box."
+        }
+      }
+    }
+  }
+}

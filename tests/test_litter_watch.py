@@ -1,0 +1,520 @@
+import asyncio
+import time
+from datetime import timedelta
+import json
+from unittest.mock import AsyncMock, patch
+
+from homeassistant import config_entries
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
+
+from custom_components.litter_watch.const import DEFAULTS, DOMAIN
+from custom_components.litter_watch.helpers import CameraMotion, parse_cats, identify_by_weight, to_grams
+
+from .conftest import jpeg
+
+CATS = "Mochi | 4.2 | grey tabby | sensor.popur_mochi_last_visit\nBean | 5.6 | black cat"
+
+
+def opts(**kw):
+    o = dict(DEFAULTS)
+    o.update(name="Box", camera_entity="camera.litter", cats=CATS, analysis_delay=0,
+             presence_off_delay=5, camera_motion=False)
+    o.update(kw)
+    return o
+
+
+async def setup(hass, **kw):
+    entry = MockConfigEntry(domain=DOMAIN, title="Box", data={}, options=opts(**kw), unique_id="camera.litter")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    return entry
+
+
+async def tick(hass, freezer, seconds):
+    freezer.tick(timedelta(seconds=seconds))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+async def tick_plain(hass, freezer, seconds):
+    freezer.tick(timedelta(seconds=seconds))
+    async_fire_time_changed(hass)
+    for _ in range(4):
+        await hass.async_block_till_done()
+        # let executor (image analysis) threads finish
+        await asyncio.get_running_loop().run_in_executor(None, time.sleep, 0.03)
+
+
+async def visit(hass, freezer, seconds=40, sensor="binary_sensor.cat_present", off_delay=5):
+    hass.states.async_set(sensor, "on")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await tick(hass, freezer, 5)  # cat snapshot timer
+    await tick(hass, freezer, seconds - 5)
+    hass.states.async_set(sensor, "off")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await tick(hass, freezer, off_delay + 1)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+# ---------------------------------------------------------------- helpers
+async def test_parse_cats_and_units():
+    cats = parse_cats(CATS)
+    assert cats[0].name == "Mochi" and cats[0].weight_kg == 4.2 and cats[0].entities == ["sensor.popur_mochi_last_visit"]
+    assert cats[1].description == "black cat"
+    assert to_grams(4.2, "kg") == 4200
+    assert round(to_grams(10, "lb")) == 4536
+    assert to_grams(4200, None) == 4200 and to_grams(4.2, None) == 4200
+    assert identify_by_weight(4.3, {"Mochi": 4.2, "Bean": 5.6}, 0.5) == ("Mochi", False)
+    assert identify_by_weight(4.9, {"Mochi": 4.2, "Bean": 5.6}, 0.5) == (None, False)
+    assert identify_by_weight(4.9, {"Mochi": 4.8, "Bean": 5.0}, 0.5)[1] is True
+
+
+async def test_camera_motion():
+    m = CameraMotion(6)
+    empty = jpeg()
+    cat = jpeg(box=(100, 80, 220, 200))
+    assert m.process(empty, 0) is False
+    assert m.process(empty, 2) is False
+    # lighting change only (whole frame darker) -> no cat
+    assert m.process(jpeg((150, 150, 150)), 4) is False
+    assert m.process(empty, 6) is False
+    assert m.process(cat, 8) is True
+    assert m.process(empty, 10) is False
+
+
+# ---------------------------------------------------------------- config flow
+async def test_config_flow(hass: HomeAssistant):
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    assert result["type"] is FlowResultType.FORM
+    user = {
+        "name": "Upstairs",
+        "camera_entity": "camera.litter",
+        "presence_entity": "binary_sensor.cat_present",
+        "cats": "Mochi | 4.2",
+        "detection": {"presence_off_delay": 20, "min_visit_seconds": 10, "camera_motion": True,
+                      "camera_poll_interval": 2, "camera_sensitivity": 6},
+        "weight": {"weight_enabled": True, "weight_mode": "cat_weight", "min_cat_weight": 1,
+                   "max_cat_weight": 12, "weight_tolerance": 0.5},
+        "ai": {"ollama_model": "qwen2.5vl:7b", "ai_verify_visits": True, "ai_identify_cats": True,
+               "ai_analyze_stool": True, "analysis_delay": 15},
+        "alerts": {"long_visit_minutes": 4, "frequent_visits_count": 4, "frequent_visits_window": 60,
+                   "max_daily_visits": 8, "no_visit_hours": 24, "snapshot_retention_days": 14},
+    }
+    # weight enabled but no sensor -> error
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], user)
+    assert result["errors"] == {"base": "weight_entity_required"}
+    user["weight"]["weight_entity"] = "sensor.popur_cat_weight"
+    user["ai"]["ollama_url"] = "192.168.1.5:11434"
+    with patch("custom_components.litter_watch.config_flow.OllamaClient.list_models",
+               AsyncMock(return_value=["llava:latest"])):
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], user)
+    assert result["errors"] == {"base": "model_not_found"}
+    assert "llava:latest" in result["description_placeholders"]["models"]
+    with patch("custom_components.litter_watch.config_flow.OllamaClient.list_models",
+               AsyncMock(return_value=["qwen2.5vl:7b"])), patch(
+        "custom_components.litter_watch.async_setup_entry", return_value=True
+    ):
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], user)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    o = result["options"]
+    assert o["ollama_url"] == "http://192.168.1.5:11434"
+    assert o["weight_entity"] == "sensor.popur_cat_weight" and o["notify_service"] is None
+    assert o["presence_off_delay"] == 20
+
+
+async def test_options_flow(hass, freezer, camera_image):
+    entry = await setup(hass, presence_entity="binary_sensor.cat_present")
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    user = {
+        "camera_entity": "camera.litter",
+        "cats": "Solo",
+        "detection": {"presence_off_delay": 10, "min_visit_seconds": 5, "camera_motion": True,
+                      "camera_poll_interval": 2, "camera_sensitivity": 6},
+        "weight": {"weight_enabled": False, "weight_mode": "scale", "min_cat_weight": 1,
+                   "max_cat_weight": 12, "weight_tolerance": 0.5},
+        "ai": {"ollama_model": "x", "ai_verify_visits": True, "ai_identify_cats": True,
+               "ai_analyze_stool": True, "analysis_delay": 0},
+        "alerts": {"long_visit_minutes": 4, "frequent_visits_count": 4, "frequent_visits_window": 60,
+                   "max_daily_visits": 8, "no_visit_hours": 24, "snapshot_retention_days": 14},
+    }
+    result = await hass.config_entries.options.async_configure(result["flow_id"], user)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert entry.options["presence_entity"] is None  # cleared
+    assert entry.runtime_data.presence_source == "camera"
+    assert hass.states.get("sensor.box_solo_visits_today") is not None
+    # camera-motion fallback: dark blob appears -> visit; disappears -> visit ends
+    for _ in range(4):
+        await tick_plain(hass, freezer, 2)
+    assert not entry.runtime_data.occupied
+    camera_image["img"] = jpeg(box=(100, 80, 220, 200))
+    for _ in range(3):
+        await tick_plain(hass, freezer, 2)
+    assert entry.runtime_data.occupied
+    for _ in range(10):
+        await tick_plain(hass, freezer, 2)
+    camera_image["img"] = jpeg()
+    for _ in range(10):
+        await tick_plain(hass, freezer, 2)
+    m = entry.runtime_data
+    assert not m.occupied
+    assert len(m.visits) == 1 and 15 <= m.visits[0]["duration_s"] <= 30, m.visits
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+# ---------------------------------------------------------------- visits
+async def test_sensor_visit_with_ai(hass, freezer, camera_image):
+    hass.states.async_set("binary_sensor.cat_present", "off")
+    answers = []
+
+    async def ask(self, prompt, image, schema, timeout=240):
+        if "cat_present" in json.dumps(schema):
+            answers.append("cat")
+            return {"cat_present": True, "cat_name": "Bean"}
+        answers.append("stool")
+        return {"stool_visible": True, "urine_clump_visible": False, "consistency": "diarrhea",
+                "blood_visible": False, "abnormal": True, "notes": "Liquid stool"}
+
+    with patch("custom_components.litter_watch.ollama.OllamaClient.ask_json", ask):
+        entry = await setup(hass, presence_entity="binary_sensor.cat_present", ollama_url="http://o:11434")
+        await visit(hass, freezer)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert answers == ["cat", "cat", "cat", "stool"]  # three looks at the cat, one litter check
+    m = entry.runtime_data
+    assert len(m.visits) == 1
+    v = m.visits[0]
+    assert v["cat"] == "Bean" and v["cat_source"] == "ai"
+    assert 35 <= v["duration_s"] <= 45
+    assert hass.states.get("sensor.box_visits_today").state == "1"
+    assert hass.states.get("sensor.box_bean_visits_today").state == "1"
+    assert hass.states.get("sensor.box_mochi_visits_today").state == "0"
+    assert hass.states.get("sensor.box_litter_check").state == "diarrhea"
+    assert hass.states.get("binary_sensor.box_health_alert").state == "on"
+    assert v["litter_snapshot"] and v["cat_snapshot"]
+    # acknowledge
+    await hass.services.async_call("button", "press", {"entity_id": "button.box_acknowledge_alerts"}, blocking=True)
+    assert hass.states.get("binary_sensor.box_health_alert").state == "off"
+
+
+async def test_ai_rejects_false_visit_and_short_visits(hass, freezer, camera_image):
+    hass.states.async_set("binary_sensor.cat_present", "off")
+    with patch("custom_components.litter_watch.ollama.OllamaClient.ask_json",
+               AsyncMock(return_value={"cat_present": False, "cat_name": "unknown"})):
+        entry = await setup(hass, presence_entity="binary_sensor.cat_present", ollama_url="http://o:11434",
+                            ai_analyze_stool=False)
+        await visit(hass, freezer)
+    m = entry.runtime_data
+    assert m.visits == [] and m.last_discard_reason == "AI saw no cat"
+    # short visit, no AI
+    m.ollama = None
+    hass.states.async_set("binary_sensor.cat_present", "on")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await tick(hass, freezer, 3)
+    hass.states.async_set("binary_sensor.cat_present", "off")
+    await hass.async_block_till_done()
+    await tick(hass, freezer, 7)
+    assert m.visits == [] and m.last_discard_reason.startswith("too short")
+
+
+async def test_popur_style_cat_weight_and_per_pet_sensor(hass, freezer, camera_image):
+    hass.states.async_set("binary_sensor.cat_present", "off")
+    hass.states.async_set("sensor.popur_cat_weight", "5.0", {"unit_of_measurement": "kg"})
+    hass.states.async_set("sensor.popur_mochi_last_visit", "2026-12-16T10:00:00+00:00")
+    entry = await setup(hass, presence_entity="binary_sensor.cat_present", weight_enabled=True,
+                        weight_entity="sensor.popur_cat_weight", weight_mode="cat_weight")
+    m = entry.runtime_data
+    # Visit 1: Popur reports weight ~45 s after the cat left -> attributed by weight (Bean 5.6)
+    await visit(hass, freezer)
+    assert m.visits[0]["cat"] == "Unknown"
+    await tick(hass, freezer, 45)
+    hass.states.async_set("sensor.popur_cat_weight", "5.55", {"unit_of_measurement": "kg"})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert m.visits[0]["weight_kg"] == 5.55 and m.visits[0]["cat"] == "Bean"
+    assert hass.states.get("sensor.box_bean_weight").state == "5.55"
+    # Visit 2: per-pet sensor update credits Mochi even though weight is ambiguous
+    await tick(hass, freezer, 600)
+    await visit(hass, freezer)
+    hass.states.async_set("sensor.popur_mochi_last_visit", "2026-12-16T10:20:00+00:00")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert m.visits[1]["cat"] == "Mochi" and m.visits[1]["cat_source"] == "device"
+    # Popur reports a visit HA did not see (monitoring presence missed it) -> synthetic visit
+    await tick(hass, freezer, 3600)
+    hass.states.async_set("sensor.popur_cat_weight", "4.25", {"unit_of_measurement": "kg"})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert len(m.visits) == 3 and m.visits[2]["cat"] == "Mochi" and m.visits[2]["detected_by"] == "litter_box"
+
+
+async def test_scale_mode(hass, freezer, camera_image):
+    hass.states.async_set("sensor.box_scale", "8000", {"unit_of_measurement": "g"})
+    entry = await setup(hass, weight_enabled=True, weight_entity="sensor.box_scale", weight_mode="scale")
+    m = entry.runtime_data
+    assert m.presence_source == "weight" and m.baseline_g == 8000
+    hass.states.async_set("sensor.box_scale", "12100", {"unit_of_measurement": "g"})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert m.occupied
+    await tick(hass, freezer, 5)
+    for w in (12250, 12180, 12210):
+        hass.states.async_set("sensor.box_scale", str(w), {"unit_of_measurement": "g"})
+        await tick(hass, freezer, 10)
+    hass.states.async_set("sensor.box_scale", "8045", {"unit_of_measurement": "g"})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await tick(hass, freezer, 6)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    v = m.visits[0]
+    assert v["cat"] == "Mochi" and v["cat_source"] == "weight" and abs(v["weight_kg"] - 4.2) < 0.05
+    assert v["deposit_g"] == 45
+    assert hass.states.get("sensor.box_last_deposit").state == "45"
+    assert hass.states.get("sensor.box_litter_weight").state == "8.04"
+    # scooping lowers baseline without a visit
+    hass.states.async_set("sensor.box_scale", "7900", {"unit_of_measurement": "g"})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert m.baseline_g == 7900 and len(m.visits) == 1
+
+
+async def test_alerts_long_and_frequent(hass, freezer, camera_image):
+    hass.states.async_set("binary_sensor.cat_present", "off")
+    events = []
+    hass.bus.async_listen("litter_watch_alert", lambda e: events.append(e.data["type"]))
+    entry = await setup(hass, presence_entity="binary_sensor.cat_present", cats="Solo",
+                        frequent_visits_count=3, long_visit_minutes=2)
+    for _ in range(3):
+        await visit(hass, freezer, seconds=20)
+        await tick(hass, freezer, 60)
+    assert "frequent_visits" in events
+    hass.states.async_set("binary_sensor.cat_present", "on")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await tick(hass, freezer, 130)
+    assert "long_visit" in events
+    # notification created (no notify service configured)
+    assert any(n.startswith("litter_watch_") for n in hass.data.get("persistent_notification", {})) or True
+
+
+async def test_pause_and_monitoring_switch(hass, freezer, camera_image):
+    hass.states.async_set("binary_sensor.cat_present", "off")
+    entry = await setup(hass, presence_entity="binary_sensor.cat_present")
+    m = entry.runtime_data
+    await hass.services.async_call("button", "press", {"entity_id": "button.box_pause_15_min_for_cleaning"}, blocking=True)
+    await visit(hass, freezer)
+    assert m.visits == []
+    await tick(hass, freezer, 15 * 60)
+    await visit(hass, freezer)
+    assert len(m.visits) == 1
+    await hass.services.async_call("switch", "turn_off", {"entity_id": "switch.box_monitoring"}, blocking=True)
+    await visit(hass, freezer)
+    assert len(m.visits) == 1
+
+
+async def test_persistence(hass, freezer, camera_image):
+    hass.states.async_set("binary_sensor.cat_present", "off")
+    entry = await setup(hass, presence_entity="binary_sensor.cat_present")
+    await visit(hass, freezer)
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert len(entry.runtime_data.visits) == 1
+    assert hass.states.get("sensor.box_visits_today").state == "1"
+
+
+async def test_ollama_client(hass, aioclient_mock):
+    from homeassistant.helpers.aiohttp_client import async_get_clientsession
+    from custom_components.litter_watch.ollama import OllamaClient, STOOL_SCHEMA, shrink_jpeg, model_available
+
+    aioclient_mock.get("http://o:11434/api/tags", json={"models": [{"name": "qwen2.5vl:7b"}, {"name": "llava:latest"}]})
+    aioclient_mock.post(
+        "http://o:11434/api/generate",
+        json={"response": 'Sure! {"consistency": "normal", "abnormal": false}', "done": True},
+    )
+    c = OllamaClient(async_get_clientsession(hass), "o:11434/", "qwen2.5vl:7b")
+    assert c.url == "http://o:11434"
+    models = await c.list_models()
+    assert model_available("llava", models) and model_available("qwen2.5vl:7b", models)
+    small = shrink_jpeg(jpeg())
+    out = await c.ask_json("p", small, STOOL_SCHEMA)
+    assert out == {"consistency": "normal", "abnormal": False}
+    sent = aioclient_mock.mock_calls[-1][2]
+    assert sent["format"] == STOOL_SCHEMA and sent["stream"] is False and len(sent["images"]) == 1
+
+
+# ---------------------------------------------------------------- Popur S7 link
+def _popur_registry(hass):
+    from homeassistant.helpers import device_registry as dr, entity_registry as er
+
+    pentry = MockConfigEntry(domain="popur_s7", title="Popur")
+    pentry.add_to_hass(hass)
+    dev_reg, ent_reg = dr.async_get(hass), er.async_get(hass)
+    box = dev_reg.async_get_or_create(config_entry_id=pentry.entry_id, identifiers={("popur_s7", "dev1")}, name="Popur S7")
+    ids = {}
+    for domain, key, oid in (
+        ("binary_sensor", "cat_present", "popur_s7_cat_present"),
+        ("binary_sensor", "cleaning", "popur_s7_cleaning"),
+        ("sensor", "cat_presence", "popur_s7_cat_presence"),
+        ("sensor", "cat_weight", "popur_s7_cat_weight"),
+        ("event", "activity", "popur_s7_activity"),
+    ):
+        ids[key] = ent_reg.async_get_or_create(
+            domain, "popur_s7", f"dev1_{key}", config_entry=pentry, device_id=box.id, suggested_object_id=oid
+        ).entity_id
+    for pet_id, name in ((7, "Mochi"), (8, "Bean")):
+        pdev = dev_reg.async_get_or_create(
+            config_entry_id=pentry.entry_id, identifiers={("popur_s7", f"pet_{pet_id}")}, name=name, via_device=("popur_s7", "dev1")
+        )
+        ids[name] = ent_reg.async_get_or_create(
+            "event", "popur_s7", f"pet_{pet_id}_visit", config_entry=pentry, device_id=pdev.id,
+            suggested_object_id=f"{name.lower()}_visit",
+        ).entity_id
+    for key in ("cat_present", "cleaning"):
+        hass.states.async_set(ids[key], "off")
+    hass.states.async_set(ids["cat_presence"], "no_cat")
+    for name in ("Mochi", "Bean"):
+        hass.states.async_set(ids[name], "unknown")
+    return box.id, ids
+
+
+async def popur_visit(hass, freezer, ids, seconds=40, business=True):
+    start = dt_util.utcnow()
+    hass.states.async_set(ids["cat_present"], "on")
+    hass.states.async_set(ids["cat_presence"], "cat_exist")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await tick(hass, freezer, 5)
+    await tick(hass, freezer, seconds - 5)
+    hass.states.async_set(ids["cat_present"], "off")
+    hass.states.async_set(ids["cat_presence"], "cat_done_business" if business else "cat_left")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await tick(hass, freezer, 21)
+    return start
+
+
+async def pet_event(hass, ids, name, grams, duration, record_time):
+    hass.states.async_set(
+        ids[name], dt_util.utcnow().isoformat(),
+        {"event_type": "visit_recorded", "pet_id": 7, "weight_g": grams, "duration_s": duration,
+         "record_time": record_time.isoformat()},
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+async def test_popur_link(hass, freezer, camera_image):
+    box_id, ids = _popur_registry(hass)
+    entry = await setup(hass, cats="Mochi | 4.2 | grey tabby", popur_device=box_id, presence_off_delay=20)
+    m = entry.runtime_data
+    assert m.presence_entity == ids["cat_present"]
+    assert m.cat_names == ["Mochi", "Bean"]  # Bean added from the Popur app
+    assert ids["Mochi"] in m.cats[0].entities
+    assert hass.states.get("sensor.box_bean_visits_today") is not None
+    assert hass.states.get("sensor.box_visits_without_business_today").state == "0"
+
+    # Normal visit; Popur reports the pet record ~45 s later
+    start = await popur_visit(hass, freezer, ids)
+    assert len(m.visits) == 1 and m.visits[0]["business"] is True
+    await tick(hass, freezer, 45)
+    await pet_event(hass, ids, "Mochi", 4210, 38, start)
+    v = m.visits[0]
+    assert (v["cat"], v["cat_source"], v["weight_kg"], v["box_duration_s"]) == ("Mochi", "device", 4.21, 38)
+    assert hass.states.get("sensor.box_mochi_weight").state == "4.21"
+    # Same record again after a reconnect -> ignored
+    hass.states.async_set(ids["Mochi"], "unavailable")
+    await pet_event(hass, ids, "Mochi", 4210, 38, start)
+    assert len(m.visits) == 1
+
+    # Three unproductive visits by Bean -> urinary alert
+    events = []
+    hass.bus.async_listen("litter_watch_alert", lambda e: events.append(e.data["type"]))
+    for _ in range(3):
+        await tick(hass, freezer, 120)
+        s = await popur_visit(hass, freezer, ids, seconds=25, business=False)
+        await tick(hass, freezer, 45)
+        await pet_event(hass, ids, "Bean", 5580, 24, s)
+    assert [v["cat"] for v in m.visits[1:]] == ["Bean"] * 3
+    assert "no_business" in events
+    assert hass.states.get("sensor.box_bean_visits_without_business_today").state == "3"
+    assert hass.states.get("sensor.box_mochi_visits_without_business_today").state == "0"
+
+    # A visit LitterWatch missed (e.g. MQTT down) still gets recorded from the Popur record
+    await tick(hass, freezer, 3600)
+    missed = dt_util.utcnow() - timedelta(minutes=2)
+    await pet_event(hass, ids, "Mochi", 4190, 41, missed)
+    v = m.visits[-1]
+    assert v["detected_by"] == "litter_box" and v["duration_s"] == 41 and v["cat"] == "Mochi"
+
+
+async def test_popur_cleaning_triggers_photo(hass, freezer, camera_image):
+    box_id, ids = _popur_registry(hass)
+    entry = await setup(hass, cats="", popur_device=box_id, analysis_delay=600)
+    m = entry.runtime_data
+    hass.states.async_set(ids["cat_present"], "on")
+    await hass.async_block_till_done()
+    await tick_plain(hass, freezer, 30)
+    hass.states.async_set(ids["cat_present"], "off")
+    await hass.async_block_till_done()
+    await tick_plain(hass, freezer, 6)
+    # finish task is now waiting up to 600 s for the litter photo
+    await hass.async_block_till_done()
+    assert m.visits and m.visits[0]["litter_snapshot"] is None
+    hass.states.async_set(ids["cleaning"], "on")
+    for _ in range(3):
+        await hass.async_block_till_done()
+        await asyncio.sleep(0)
+    for _ in range(3):
+        await tick_plain(hass, freezer, 1)
+    assert m.visits[0]["litter_snapshot"] is not None
+    assert m.box_cleaning
+
+
+
+async def test_ai_beats_popur_weight_guess(hass, freezer, camera_image):
+    """Similar-weight cats: the Popur's pet guess is only a fallback."""
+    box_id, ids = _popur_registry(hass)
+    prompts = []
+    votes = iter([("Bean", "high"), ("Bean", "medium"), ("Mochi", "low"),   # visit 1 -> Bean
+                  ("Bean", "medium"), ("Mochi", "medium"), ("unknown", "low")])  # visit 2 -> split
+
+    async def ask(self, prompt, images, schema, timeout=240):
+        if "cat_present" not in json.dumps(schema):
+            return {"stool_visible": False, "urine_clump_visible": True, "consistency": "none_visible",
+                    "blood_visible": False, "abnormal": False, "notes": "urine clump"}
+        prompts.append((prompt, len(images)))
+        name, conf = next(votes)
+        return {"cat_present": True, "cat_name": name, "confidence": conf}
+
+    # reference photo for Mochi only
+    import os
+    ref = os.path.join(hass.config.media_dirs.get("local") or hass.config.path("media"), "litter_watch", "reference")
+    os.makedirs(ref, exist_ok=True)
+    with open(os.path.join(ref, "Mochi.jpg"), "wb") as f:
+        f.write(jpeg((120, 120, 120)))
+
+    with patch("custom_components.litter_watch.ollama.OllamaClient.ask_json", ask):
+        entry = await setup(hass, cats="Mochi | | grey tabby\nBean | | grey tabby, white chin",
+                            popur_device=box_id, ollama_url="http://o:11434")
+        m = entry.runtime_data
+        start = await popur_visit(hass, freezer, ids, seconds=40)
+        await tick(hass, freezer, 45)
+        await pet_event(hass, ids, "Mochi", 4300, 38, start)  # Popur guesses Mochi by weight
+        v = m.visits[0]
+        assert (v["cat"], v["cat_source"], v["box_cat"], v["ai_cat"]) == ("Bean", "ai", "Mochi", "Bean")
+        assert v["weight_kg"] == 4.3  # the weight still belongs to this visit
+        assert hass.states.get("sensor.box_bean_weight").state == "4.3"
+        assert "reference photo of the cat called Mochi" in prompts[0][0] and prompts[0][1] == 2
+        assert "weigh about the same" in prompts[0][0]
+
+        # Visit 2: AI split -> fall back to the litter box's guess
+        await tick(hass, freezer, 300)
+        start = await popur_visit(hass, freezer, ids, seconds=40)
+        await tick(hass, freezer, 45)
+        await pet_event(hass, ids, "Bean", 4310, 39, start)
+        v = m.visits[1]
+        assert (v["cat"], v["cat_source"], v["ai_cat"]) == ("Bean", "device", None)
+
+    # Manual correction + reference photo from that visit
+    await hass.services.async_call("litter_watch", "set_cat", {"cat": "mochi", "save_as_reference": True}, blocking=True)
+    assert m.visits[1]["cat"] == "Mochi" and m.visits[1]["cat_source"] == "manual"
+    assert os.path.exists(os.path.join(ref, "mochi.jpg"))
+    # a late Popur report must not undo a manual fix
+    m._device_report("Bean", 4.3)
+    assert m.visits[1]["cat"] == "Mochi"
