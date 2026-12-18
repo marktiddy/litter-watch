@@ -29,6 +29,7 @@ class PopurLink:
     cleaning: str | None = None
     outcome: str | None = None
     cat_weight: str | None = None
+    clean_delay: str | None = None  # number entity, minutes between the cat leaving and the rake
     pets: dict[str, str] = field(default_factory=dict)  # pet name -> event entity
 
 
@@ -62,6 +63,8 @@ def resolve(hass: HomeAssistant, device_id: str) -> PopurLink | None:
             link.outcome = ent.entity_id
         elif uid.endswith("_cat_weight") and ent.domain == "sensor":
             link.cat_weight = ent.entity_id
+        elif uid.endswith("_clean_delay") and ent.domain == "number":
+            link.clean_delay = ent.entity_id
 
     # Pets are household-wide and live on their own devices in the same entry.
     for config_entry_id in device.config_entries:

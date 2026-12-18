@@ -357,6 +357,7 @@ def _popur_registry(hass):
         ("sensor", "cat_presence", "popur_s7_cat_presence"),
         ("sensor", "cat_weight", "popur_s7_cat_weight"),
         ("event", "activity", "popur_s7_activity"),
+        ("number", "clean_delay", "popur_s7_clean_delay"),
     ):
         ids[key] = ent_reg.async_get_or_create(
             domain, "popur_s7", f"dev1_{key}", config_entry=pentry, device_id=box.id, suggested_object_id=oid
@@ -371,6 +372,7 @@ def _popur_registry(hass):
         ).entity_id
     for key in ("cat_present", "cleaning"):
         hass.states.async_set(ids[key], "off")
+    hass.states.async_set(ids["clean_delay"], "5", {"unit_of_measurement": "min"})
     hass.states.async_set(ids["cat_presence"], "no_cat")
     for name in ("Mochi", "Bean"):
         hass.states.async_set(ids[name], "unknown")
@@ -717,13 +719,14 @@ async def test_stuck_popur_presence_is_cross_checked(hass, freezer, camera_image
         v = m.visits[-1]
         assert v["duration_s"] == 40 and v["ended_by"] == "litter_box_record"
 
-        # 2) Stuck again, no Popur record: at 15 min the camera checks twice, sees an empty box
+        # 2) Stuck again, no Popur record: at 15 min + the 5 min clean delay the camera
+        #    checks twice and sees an empty box
         hass.states.async_set(ids["cat_present"], "off"); await hass.async_block_till_done()
         await tick_plain(hass, freezer, 600)
         hass.states.async_set(ids["cat_present"], "on"); await hass.async_block_till_done()
         await tick_plain(hass, freezer, 5); await tick_plain(hass, freezer, 8); await tick_plain(hass, freezer, 13)  # 3 AI looks: cat there
         looks.extend([False, False])
-        for _ in range(16):
+        for _ in range(21):
             await tick_plain(hass, freezer, 60)
         await tick_plain(hass, freezer, 25)
         assert "long_visit" not in events
@@ -735,6 +738,73 @@ async def test_stuck_popur_presence_is_cross_checked(hass, freezer, camera_image
         hass.states.async_set(ids["cat_present"], "off"); await hass.async_block_till_done()
         await tick_plain(hass, freezer, 600)
         hass.states.async_set(ids["cat_present"], "on"); await hass.async_block_till_done()
-        for _ in range(16):
+        for _ in range(21):
             await tick_plain(hass, freezer, 60)
         assert events.count("long_visit") == 1
+
+
+
+async def test_popur_real_world_night(hass, freezer, camera_image):
+    """Replays what a real Popur S7 did overnight (see v0.5.3 notes)."""
+    box_id, ids = _popur_registry(hass)
+    events = []
+    hass.bus.async_listen("litter_watch_alert", lambda e: events.append(e.data["type"]))
+    # The user calls the black cat "G"; the Popur calls him "Goliath".
+    entry = await setup(hass, cats=f"G | 3.4 | black cat | {ids['Mochi']}\nBean | 3.2 | black and white",
+                        popur_device=box_id, long_visit_minutes=4, frequent_visits_count=0)
+    m = entry.runtime_data
+    assert m.cat_names == ["G", "Bean"]  # Popur's pet with G's entity is not added again
+
+    # 03:19:59 cat_exist; no 'cat_left' ever comes (the cat did go); clean starts 15.5 min later
+    start = dt_util.utcnow()
+    hass.states.async_set(ids["cat_present"], "on")
+    hass.states.async_set(ids["cat_presence"], "cat_exist")
+    await hass.async_block_till_done()
+    for _ in range(15):
+        await tick_plain(hass, freezer, 60)
+    await tick_plain(hass, freezer, 30)
+    hass.states.async_set(ids["cleaning"], "on")
+    hass.states.async_set(ids["cat_present"], "off")
+    hass.states.async_set(ids["cat_presence"], "no_cat")
+    for _ in range(3):
+        await tick_plain(hass, freezer, 1)
+    assert not m.occupied
+    v = m.visits[-1]
+    # left ~5 min (clean delay) before the clean: ~10.5 min, and it counts as productive
+    assert 600 <= v["duration_s"] <= 660, v["duration_s"]
+    assert v["box_business"] is True and v["business"] is True
+    assert v["ended_by"] in ("litter_box_clean", "camera_saw_empty_box")
+    await tick_plain(hass, freezer, 150)
+    hass.states.async_set(ids["cleaning"], "off")
+    await tick_plain(hass, freezer, 60)
+
+    # 03:43 Popur record for 'Goliath' (= G): record time after the clean, duration nonsense
+    hass.states.async_set(
+        ids["Mochi"], dt_util.utcnow().isoformat(),
+        {"event_type": "visit_recorded", "weight_g": 3371, "duration_s": 6502,
+         "record_time": (start + timedelta(seconds=974)).isoformat()},
+    )
+    await tick_plain(hass, freezer, 1)
+    assert len(m.visits) == 1  # attached to the 03:19 visit, no 108-minute ghost visit
+    v = m.visits[-1]
+    assert v["box_cat"] == "G" and v["weight_kg"] == 3.37 and v["box_duration_s"] is None
+    assert "long_visit" not in events and "no_business" not in events
+
+
+async def test_rename_cat_and_stale_entities(hass, freezer, camera_image):
+    hass.states.async_set("binary_sensor.cat_present", "off")
+    entry = await setup(hass, presence_entity="binary_sensor.cat_present", cats="G\nBean")
+    m = entry.runtime_data
+    await visit(hass, freezer)
+    m.visits[-1].update(cat="G", cat_source="ai", ai_cat="G", ai_votes=["G (high)"])
+    assert hass.states.get("sensor.box_g_visits_today") is not None
+    await hass.services.async_call("litter_watch", "rename_cat", {"old_name": "G", "new_name": "Goliath"}, blocking=True)
+    assert (m.visits[-1]["cat"], m.visits[-1]["ai_cat"], m.visits[-1]["ai_votes"]) == ("Goliath", "Goliath", ["Goliath (high)"])
+    # rename in the settings: G's entities go, Goliath's arrive with the history
+    hass.config_entries.async_update_entry(entry, options={**entry.options, "cats": "Goliath\nBean"})
+    await hass.async_block_till_done()
+    from homeassistant.helpers import entity_registry as er
+    reg = er.async_get(hass)
+    assert reg.async_get("sensor.box_g_visits_today") is None
+    assert hass.states.get("sensor.box_goliath_visits_today").state == "1"
+    assert hass.states.get("sensor.box_bean_visits_today") is not None

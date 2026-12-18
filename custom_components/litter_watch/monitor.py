@@ -184,6 +184,8 @@ class LitterMonitor:
                 _LOGGER.warning("%s: linked Popur device %s not found", self.name, popur_device)
         if self.popur:
             for pet_name, event_entity in self.popur.pets.items():
+                if any(event_entity in c.entities for c in self.cats):
+                    continue  # already linked by hand, under the user's own name for the cat
                 cat = next((c for c in self.cats if c.name.lower() == pet_name.lower()), None)
                 if cat is None:
                     self.cats.append(CatProfile(pet_name, entities=[event_entity]))
@@ -505,7 +507,10 @@ class LitterMonitor:
         for delay in AI_SNAPSHOT_TIMES if self._ai_identify_enabled else (CAT_SNAPSHOT_DELAY,):
             av.timers.append(async_call_later(self.hass, delay, snap))
         if self.cfg[CONF_STUCK_MINUTES]:
-            av.timers.append(async_call_later(self.hass, float(self.cfg[CONF_STUCK_MINUTES]) * 60, still_in_box))
+            # A Popur keeps 'cat present' on until its clean starts (clean delay after the
+            # cat left), so give it that much extra before calling a visit stuck.
+            stuck_after = float(self.cfg[CONF_STUCK_MINUTES]) * 60 + (self.clean_delay_s or 0)
+            av.timers.append(async_call_later(self.hass, stuck_after, still_in_box))
         av.timers.append(async_call_later(self.hass, MAX_VISIT_SECONDS, too_long))
         self._notify()
 
@@ -906,6 +911,9 @@ class LitterMonitor:
         if kg is not None and not (self.cfg[CONF_MIN_CAT_WEIGHT] <= kg <= self.cfg[CONF_MAX_CAT_WEIGHT]):
             kg = None
         rec_dt = dt_util.parse_datetime(record_time) if isinstance(record_time, str) else None
+        if box_duration is not None and not 0 < box_duration <= MAX_VISIT_SECONDS:
+            _LOGGER.debug("%s: ignoring implausible litter box duration %ss", self.name, box_duration)
+            box_duration = None
         if cat is None and kg is None:
             return
         if rec_dt is not None and any(v.get("box_record_time") == rec_dt.isoformat() for v in self.visits):
@@ -913,11 +921,14 @@ class LitterMonitor:
         av = self._active
         if av is not None and (rec_dt is None or rec_dt >= av.start - timedelta(minutes=2)):
             previous = self.visits[-1] if self.visits else None
+            prev_end = dt_util.parse_datetime(previous["end"]) if previous and previous.get("end") else None
+            # A record is written after its cat has gone, so while a cat is in the box a
+            # new record is most likely for the visit before, if that one is recent.
             belongs_to_previous = (
-                rec_dt is not None
-                and previous is not None
+                previous is not None
                 and not previous.get("box_record_time")
-                and abs(rec_dt.timestamp() - previous["start_ts"]) < abs(rec_dt.timestamp() - av.start.timestamp())
+                and prev_end is not None
+                and dt_util.utcnow() - prev_end < timedelta(minutes=30)
             )
             if not belongs_to_previous:
                 if cat:
@@ -948,6 +959,8 @@ class LitterMonitor:
         target = None
         if rec_dt is not None:
             # The box says when the visit happened: pick the visit around that time.
+            # The record is written after the visit (often after the clean), so take
+            # the latest visit that started before it and ended at most 30 min earlier.
             ts = rec_dt.timestamp()
             best = None
             for visit in self.visits[-50:]:
@@ -956,11 +969,10 @@ class LitterMonitor:
                 if cat and visit.get("box_cat") and visit.get("box_cat") != cat:
                     continue
                 end_ts = dt_util.parse_datetime(visit["end"]).timestamp() if visit.get("end") else visit["start_ts"]
-                if visit["start_ts"] - 180 <= ts <= end_ts + 600:
-                    dist = min(abs(ts - visit["start_ts"]), abs(ts - end_ts))
-                    if best is None or dist < best[0]:
-                        best = (dist, visit)
-            target = best[1] if best else None
+                if visit["start_ts"] - 180 <= ts <= end_ts + 1800:
+                    if best is None or visit["start_ts"] > best["start_ts"]:
+                        best = visit
+            target = best
         # Otherwise attach to a recent visit that has not been attributed yet.
         cutoff = (dt_util.utcnow() - ATTRIBUTION_WINDOW).timestamp()
         for visit in reversed(self.visits) if target is None and rec_dt is None else ():
@@ -1068,6 +1080,8 @@ class LitterMonitor:
             return
         cleaning = new.state == STATE_ON
         if cleaning and not self.box_cleaning:
+            self.box_cleaning = True
+            self._on_clean_started()
             # Take any pending litter photo now, before the rake reaches it.
             self._clean_wake.set()
             self._clean_wake = asyncio.Event()
@@ -1114,6 +1128,63 @@ class LitterMonitor:
                 return
         self._last_outcome = (time.time(), business)
 
+    @property
+    def clean_delay_s(self) -> float | None:
+        """The Popur's clean delay: it rakes this long after the cat has left."""
+        if not (self.popur and self.popur.clean_delay):
+            return None
+        state = self.hass.states.get(self.popur.clean_delay)
+        try:
+            return float(state.state) * 60 if state else None
+        except ValueError:
+            return None
+
+    @callback
+    def _on_clean_started(self) -> None:
+        """An automatic clean only follows a visit that left something behind.
+
+        The Popur S7 reports 'cat left' only when the cat did NOT go; after a
+        productive visit its 'cat present' stays on until the rake starts. So a
+        clean that starts during (or just after) a visit means: the cat went, and
+        it left about one clean-delay ago.
+        """
+        now = dt_util.utcnow()
+        delay = self.clean_delay_s
+        left_at = now - timedelta(seconds=delay) if delay is not None else None
+        av = self._active
+        if av is not None:
+            if av.business is None:
+                av.business = True
+            av.ended_by = "litter_box_clean"
+            if self._end_timer:
+                self._end_timer()
+                self._end_timer = None
+            end = left_at or now
+            self._pending_end = max(end, av.start + timedelta(seconds=float(self.cfg[CONF_MIN_VISIT]) + 1))
+            self._end_visit()
+            return
+        if not self.visits:
+            return
+        visit = self.visits[-1]
+        end = dt_util.parse_datetime(visit["end"]) if visit.get("end") else None
+        if end is None or now - end > timedelta(minutes=30) or visit.get("box_business") is False:
+            return
+        changed = False
+        if visit.get("box_business") is None:
+            visit["box_business"] = True
+            changed = True
+        if visit.get("ended_by") == "camera_saw_empty_box" and left_at is not None:
+            start = dt_util.parse_datetime(visit["start"])
+            if left_at > end:
+                visit["end"] = left_at.isoformat()
+                visit["duration_s"] = round((left_at - start).total_seconds(), 1)
+                visit["ended_by"] = "litter_box_clean"
+                changed = True
+        if changed:
+            self._fuse_business(visit)
+            self._save()
+            self._notify()
+
     async def _capture_reference(self) -> None:
         img = await self._snapshot()
         if img is not None and not self.occupied:
@@ -1127,7 +1198,10 @@ class LitterMonitor:
         and the scale (grams added). A false 'no' would raise a needless alarm, so one
         'yes' from any source is enough.
         """
-        votes = [record.get("box_business"), record.get("ai_business")]
+        ai = record.get("ai_business")
+        if ai is False and self.popur is not None and record.get("box_business") is None:
+            ai = None  # the Popur cleans after every deposit; the AI alone can't prove "nothing"
+        votes = [record.get("box_business"), ai]
         deposit = record.get("deposit_g")
         if deposit is not None and deposit >= 10:
             votes.append(True)
@@ -1523,6 +1597,45 @@ class LitterMonitor:
         self._notify()
         if save_reference:
             await self.async_save_reference(match, visit.get("cat_snapshot"))
+
+    async def async_rename_cat(self, old: str, new: str) -> int:
+        """Rewrite history so a cat is known by one name everywhere. Returns visits changed."""
+        if not old or not new or old == new:
+            raise HomeAssistantError("Give two different names")
+        changed = 0
+        for visit in self.visits:
+            hit = False
+            for key in ("cat", "ai_cat", "box_cat"):
+                if visit.get(key) == old:
+                    visit[key] = new
+                    hit = True
+            if visit.get("ai_votes"):
+                votes = [v.replace(f"{old} (", f"{new} (", 1) if v.startswith(f"{old} (") else v for v in visit["ai_votes"]]
+                hit = hit or votes != visit["ai_votes"]
+                visit["ai_votes"] = votes
+            changed += hit
+        for alert in self.alerts:
+            if alert.get("cat") == old:
+                alert["cat"] = new
+                alert["message"] = alert.get("message", "").replace(old, new)
+        if self.last_stool and self.last_stool.get("cat") == old:
+            self.last_stool["cat"] = new
+        local = self.hass.config.media_dirs.get("local") or self.hass.config.path("media")
+        folder = Path(local) / DOMAIN / REFERENCE_FOLDER
+
+        def move_reference() -> None:
+            if not folder.is_dir():
+                return
+            for path in folder.iterdir():
+                if path.stem.lower() in (old.lower(), slugify(old)):
+                    target = folder / f"{slugify(new)}{path.suffix.lower()}"
+                    if not target.exists():
+                        path.rename(target)
+
+        await self.hass.async_add_executor_job(move_reference)
+        self._save()
+        self._notify()
+        return changed
 
     async def async_save_reference(self, cat: str, snapshot_url: str | None = None) -> None:
         """Use a visit snapshot (or the last cat snapshot) as the cat's reference photo."""

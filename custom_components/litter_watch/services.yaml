@@ -27,3 +27,18 @@ save_reference_photo:
     box:
       selector:
         text:
+rename_cat:
+  fields:
+    old_name:
+      required: true
+      example: G
+      selector:
+        text:
+    new_name:
+      required: true
+      example: Goliath
+      selector:
+        text:
+    box:
+      selector:
+        text:

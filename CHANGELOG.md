@@ -3,6 +3,20 @@
 Versions follow [semantic versioning](https://semver.org): MAJOR.MINOR.PATCH.
 Patch = fixes, minor = new features (settings keep working), major = something you need to reconfigure.
 
+## 0.5.3
+- Popur S7 quirks handled (found on a real box):
+  - the Popur only reports "cat left" when the cat did NOT go; after a productive visit "cat present"
+    stays on until the clean. An automatic clean now ends the visit at (clean start − clean delay)
+    and counts the visit as productive;
+  - the Popur's per-pet record is written after the clean and its duration can be nonsense: records
+    are matched to the visit up to 30 min after it ended, and durations over 30 min are ignored
+    (no more 108-minute ghost visits);
+  - "still in the box" waits an extra clean delay when a Popur is linked;
+  - with a Popur linked, the AI saying "nothing new" on its own no longer counts as "nothing left behind".
+- A Popur pet that is already linked to a cat by its entity is not added again under the Popur's name.
+- New `litter_watch.rename_cat` action rewrites history to a new name; entities of cats removed from
+  the list are deleted.
+
 ## 0.5.2
 - Cross-checks a stuck "cat present" sensor (e.g. a cat sitting next to the Popur):
   - the Popur's own visit record ends the visit at the box's measured duration;
