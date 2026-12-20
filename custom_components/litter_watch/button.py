@@ -42,6 +42,21 @@ class PauseButton(LitterEntity, ButtonEntity):
         self.monitor.pause(15)
 
 
+class TestNotifyButton(LitterEntity, ButtonEntity):
+    _attr_icon = "mdi:bell-ring-outline"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, monitor) -> None:
+        super().__init__(monitor, "test_notification", "Send test notification")
+
+    async def async_press(self) -> None:
+        image = None
+        last = self.monitor.last_visit()
+        if last:
+            image = last.get("cat_snapshot")
+        await self.monitor.async_notify("Test notification from LitterWatch. Alerts will arrive like this.", image)
+
+
 class TareButton(LitterEntity, ButtonEntity):
     _attr_icon = "mdi:scale-balance"
     _attr_entity_category = EntityCategory.CONFIG
@@ -57,7 +72,7 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: LitterConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
     m = entry.runtime_data
-    entities = [AnalyzeButton(m), AckButton(m), PauseButton(m)]
+    entities = [AnalyzeButton(m), AckButton(m), PauseButton(m), TestNotifyButton(m)]
     if m.weight_enabled and m.weight_mode == WEIGHT_MODE_SCALE:
         entities.append(TareButton(m))
     async_add_entities(entities)

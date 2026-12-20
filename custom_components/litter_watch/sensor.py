@@ -91,6 +91,7 @@ def _alerts_attrs(m: LitterMonitor, _c) -> dict[str, Any]:
     return {
         "alerts": [{"time": a["time"], "type": a["type"], "cat": a["cat"], "message": a["message"]} for a in active[-10:]],
         "latest_message": active[-1]["message"] if active else None,
+        "last_notification": m.last_notification,
     }
 
 

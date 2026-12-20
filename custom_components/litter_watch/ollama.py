@@ -148,7 +148,14 @@ def cat_prompt(
         lines.append(f"Image {len(refs) + 1} (the last one) comes from a camera watching a cat litter box.")
     else:
         lines.append("This image comes from a camera watching a cat litter box.")
-    lines += ["Answer about the litter box camera image.", "1. Is a cat (any cat) visible in or on the litter box?"]
+    lines += [
+        "Answer about the litter box camera image.",
+        "The camera picture may be black-and-white night vision (infrared) and slightly fish-eye. A dark or "
+        "black cat then looks like a dark grey furry shape; long-haired cats look fluffy without clear edges. "
+        "Count it as a cat even if only its head, back or tail is visible.",
+        "1. Is a cat (any cat) in the litter box, on it, or leaning into it? A cat elsewhere in the room "
+        "does not count.",
+    ]
     if len(cats) > 1:
         lines.append(
             "2. Which of these cats is it? The cats weigh about the same, so judge only by appearance: "

@@ -187,7 +187,7 @@ async def test_sensor_visit_with_ai(hass, freezer, camera_image):
         await visit(hass, freezer)
         await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert answers == ["cat", "cat", "cat", "stool"]  # three looks at the cat, one litter check
+    assert answers.count("cat") >= 3 and answers[-1] == "stool"  # looks at the cat, then one litter check
     m = entry.runtime_data
     assert len(m.visits) == 1
     v = m.visits[0]
@@ -204,24 +204,25 @@ async def test_sensor_visit_with_ai(hass, freezer, camera_image):
     assert hass.states.get("binary_sensor.box_health_alert").state == "off"
 
 
-async def test_ai_rejects_false_visit_and_short_visits(hass, freezer, camera_image):
+async def test_ai_no_cat_with_sensor_keeps_visit_and_short_visits(hass, freezer, camera_image):
+    """A dedicated occupancy sensor is trusted even if the AI sees no cat (dark picture)."""
     hass.states.async_set("binary_sensor.cat_present", "off")
     with patch("custom_components.litter_watch.ollama.OllamaClient.ask_json",
-               AsyncMock(return_value={"cat_present": False, "cat_name": "unknown"})):
+               AsyncMock(return_value={"cat_present": False, "cat_name": "unknown", "confidence": "low"})):
         entry = await setup(hass, presence_entity="binary_sensor.cat_present", ollama_url="http://o:11434",
                             ai_analyze_stool=False)
         await visit(hass, freezer)
     m = entry.runtime_data
-    assert m.visits == [] and m.last_discard_reason == "AI saw no cat"
+    assert len(m.visits) == 1 and m.discarded == 0
     # short visit, no AI
     m.ollama = None
     hass.states.async_set("binary_sensor.cat_present", "on")
-    await hass.async_block_till_done(wait_background_tasks=True)
+    await hass.async_block_till_done()
     await tick(hass, freezer, 3)
     hass.states.async_set("binary_sensor.cat_present", "off")
     await hass.async_block_till_done()
     await tick(hass, freezer, 7)
-    assert m.visits == [] and m.last_discard_reason.startswith("too short")
+    assert len(m.visits) == 1 and m.last_discard_reason.startswith("too short")
 
 
 async def test_popur_style_cat_weight_and_per_pet_sensor(hass, freezer, camera_image):
@@ -475,6 +476,7 @@ async def test_ai_beats_popur_weight_guess(hass, freezer, camera_image):
     box_id, ids = _popur_registry(hass)
     prompts = []
     votes = iter([("Bean", "high"), ("Bean", "medium"), ("Mochi", "low"),   # visit 1 -> Bean
+                  ("Bean", "high"),  # visit 1: the camera keeps watching until the cat leaves
                   ("Bean", "medium"), ("Mochi", "medium"), ("unknown", "low")])  # visit 2 -> split
 
     async def ask(self, prompt, images, schema, timeout=240):
@@ -482,7 +484,7 @@ async def test_ai_beats_popur_weight_guess(hass, freezer, camera_image):
             return {"stool_visible": False, "urine_clump_visible": True, "consistency": "none_visible",
                     "blood_visible": False, "abnormal": False, "notes": "urine clump"}
         prompts.append((prompt, len(images)))
-        name, conf = next(votes)
+        name, conf = next(votes, ("unknown", "low"))
         return {"cat_present": True, "cat_name": name, "confidence": conf}
 
     # reference photo for Mochi only
@@ -732,7 +734,7 @@ async def test_stuck_popur_presence_is_cross_checked(hass, freezer, camera_image
         assert "long_visit" not in events
         assert not m.occupied
         v = m.visits[-1]
-        assert v["ended_by"] == "camera_saw_empty_box" and v["duration_s"] < 120
+        assert v["ended_by"] in ("camera_saw_empty_box", "camera_cat_gone") and v["duration_s"] < 120
 
         # 3) Really still in there (camera sees the cat) -> alert
         hass.states.async_set(ids["cat_present"], "off"); await hass.async_block_till_done()
@@ -808,3 +810,83 @@ async def test_rename_cat_and_stale_entities(hass, freezer, camera_image):
     assert reg.async_get("sensor.box_g_visits_today") is None
     assert hass.states.get("sensor.box_goliath_visits_today").state == "1"
     assert hass.states.get("sensor.box_bean_visits_today") is not None
+
+
+
+async def test_popur_visit_timed_by_camera_and_never_discarded(hass, freezer, camera_image):
+    """The Popur keeps 'cat present' on for ages; the camera times the real visit.
+    A dark night-vision picture where the AI sees no cat must not drop a Popur visit."""
+    box_id, ids = _popur_registry(hass)
+    seen = []  # per look: is a cat visible?
+
+    async def ask(self, prompt, images, schema, timeout=240):
+        if "cat_present" in json.dumps(schema):
+            present = seen.pop(0) if seen else False
+            return {"cat_present": present, "cat_name": "Goliath" if present else "unknown", "confidence": "high"}
+        return {"new_deposit": True, "deposit_confidence": "high", "stool_visible": False,
+                "urine_clump_visible": True, "consistency": "none_visible", "blood_visible": False,
+                "abnormal": False, "notes": ""}
+
+    with patch("custom_components.litter_watch.ollama.OllamaClient.ask_json", ask):
+        entry = await setup(hass, cats="Goliath | 3.4 | black long-haired\nColbie | 3.2 | black and white",
+                            popur_device=box_id, ollama_url="http://o:11434", frequent_visits_count=0)
+        m = entry.runtime_data
+        assert "night vision" in __import__("custom_components.litter_watch.ollama", fromlist=["x"]).cat_prompt(
+            [("a", ""), ("b", "")])[0]
+
+        # Visit 1: looks at 4/12/25 s and 45/75 s see him; 105 and 135 s don't -> ends at 75 s + 15 s
+        seen.extend([True, True, True, True, True, False, False])
+        hass.states.async_set(ids["cat_present"], "on"); await hass.async_block_till_done()
+        for _ in range(15):
+            await tick_plain(hass, freezer, 10)
+        assert not m.occupied
+        v = m.visits[-1]
+        assert v["ended_by"] == "camera_cat_gone" and 80 <= v["duration_s"] <= 100, v["duration_s"]
+        assert v["cat"] == "Goliath"
+        # the Popur cleans later: the visit stays short but counts as productive
+        hass.states.async_set(ids["cat_present"], "off")
+        hass.states.async_set(ids["cleaning"], "on")
+        for _ in range(3):
+            await tick_plain(hass, freezer, 1)
+        assert m.visits[-1]["duration_s"] <= 100 and m.visits[-1]["business"] is True
+        hass.states.async_set(ids["cleaning"], "off")
+        await tick_plain(hass, freezer, 600)
+
+        # Visit 2: too dark, the AI never sees him -> still recorded (Popur said so)
+        hass.states.async_set(ids["cat_present"], "on"); await hass.async_block_till_done()
+        for _ in range(12):
+            await tick_plain(hass, freezer, 10)
+        hass.states.async_set(ids["cat_present"], "off"); await hass.async_block_till_done()
+        for _ in range(3):
+            await tick_plain(hass, freezer, 10)
+        assert len(m.visits) == 2 and m.discarded == 0
+
+
+async def test_notifications_reach_phone_or_fall_back(hass, freezer, camera_image):
+    from homeassistant.core import ServiceCall
+    import voluptuous as vol
+
+    sent = []
+
+    async def phone(call: ServiceCall):
+        if "data" in call.data:
+            raise vol.Invalid("bad image attachment")  # e.g. the app rejects the photo
+        sent.append(call.data["message"])
+
+    hass.services.async_register("notify", "mobile_app_markphone", phone)
+    hass.states.async_set("binary_sensor.cat_present", "off")
+    entry = await setup(hass, presence_entity="binary_sensor.cat_present", cats="Solo",
+                        notify_service="notify.mobile_app_markphone")
+    m = entry.runtime_data
+    await visit(hass, freezer)
+    await hass.services.async_call("button", "press", {"entity_id": "button.box_send_test_notification"}, blocking=True)
+    await hass.async_block_till_done()
+    # the photo was refused, so it was re-sent without it and arrived
+    assert sent and sent[-1].startswith("Test notification")
+    assert m.last_notification["ok"] is True
+    assert hass.states.get("sensor.box_active_alerts").attributes["last_notification"]["ok"] is True
+
+    # service gone -> recorded as failed and shown in Home Assistant instead
+    hass.services.async_remove("notify", "mobile_app_markphone")
+    assert await m.async_notify("hello") is False
+    assert m.last_notification["ok"] is False and "mobile_app_markphone" in m.last_notification["via"]

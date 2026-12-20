@@ -80,6 +80,9 @@ from .const import (
     DOMAIN,
     EVENT_ALERT,
     AI_SNAPSHOT_TIMES,
+    TRACK_INTERVAL,
+    TRACK_MAX,
+    TRACK_START,
     EVENT_VISIT,
     HISTORY_DAYS,
     ID_AI,
@@ -154,6 +157,7 @@ class ActiveVisit:
     last_seen: datetime | None = None  # last time the camera AI saw a cat in the box
     ended_by: str | None = None
     raise_still_in_box: Callable[[], None] | None = None
+    ai_misses: int = 0
 
     def cancel_timers(self) -> None:
         for cancel in self.timers:
@@ -220,6 +224,7 @@ class LitterMonitor:
         self.last_cat_image_time: datetime | None = None
         self.last_litter_image: bytes | None = None
         self.last_litter_image_time: datetime | None = None
+        self.last_notification: dict[str, Any] | None = None
         self.history_follow_latest = True
         self._history_id: str | None = None
         self.discarded = 0
@@ -506,6 +511,10 @@ class LitterMonitor:
         # Several looks at the cat: one blurry or half-in-frame shot must not decide who it is.
         for delay in AI_SNAPSHOT_TIMES if self._ai_identify_enabled else (CAT_SNAPSHOT_DELAY,):
             av.timers.append(async_call_later(self.hass, delay, snap))
+        if self.ollama is not None and self.presence_source == SOURCE_SENSOR:
+            # Sensors like the Popur's stay on long after the cat has gone: watch with the
+            # camera to find out when it actually left.
+            self._schedule_track(av, TRACK_START)
         if self.cfg[CONF_STUCK_MINUTES]:
             # A Popur keeps 'cat present' on until its clean starts (clean delay after the
             # cat left), so give it that much extra before calling a visit stuck.
@@ -619,7 +628,15 @@ class LitterMonitor:
         if duration < self.cfg[CONF_MIN_VISIT] and av.device_cat is None:
             self._discard(f"too short ({duration:.0f}s)")
             return
-        if av.verified is False and av.device_cat is None:
+        if (
+            av.verified is False
+            and av.device_cat is None
+            and av.last_seen is None
+            and self.presence_source != SOURCE_SENSOR
+        ):
+            # Only camera motion and the scale can be fooled by shadows or a hand; an
+            # occupancy sensor (the Popur's own) is trusted even when the AI misses a
+            # dark cat in a night-vision picture.
             self._discard("AI saw no cat")
             return
 
@@ -1253,6 +1270,54 @@ class LitterMonitor:
                 "blockage, which is an emergency, especially in male cats.",
             )
 
+    @callback
+    def _schedule_track(self, av: ActiveVisit, delay: float) -> None:
+        """Look again in `delay` seconds (timer, so it is cancelled with the visit)."""
+        if (dt_util.utcnow() - av.start).total_seconds() + delay > TRACK_MAX:
+            return
+
+        @callback
+        def look(_now: datetime) -> None:
+            if self._active is av:
+                self._spawn(self._track_look(av), "track visit")
+
+        av.timers.append(async_call_later(self.hass, delay, look))
+
+    async def _track_look(self, av: ActiveVisit) -> None:
+        """One look while a sensor says the cat is in. Once the camera has seen the cat and
+        then twice sees no cat, the visit ends shortly after the last sighting. If the
+        camera never sees the cat (very dark picture), the sensor / self-clean decide."""
+        prompt, schema = cat_prompt([(c.name, c.description) for c in self.cats])
+        img = await self._snapshot()
+        result = None
+        if img is not None:
+            try:
+                small = await self.hass.async_add_executor_job(shrink_jpeg, img)
+                result = await self.ollama.ask_json(prompt, small, schema)  # type: ignore[union-attr]
+            except (OllamaError, OSError) as err:
+                self.last_ai_error = str(err)
+        if self._active is not av:
+            return
+        if result is not None:
+            if result.get("cat_present"):
+                av.last_seen = dt_util.utcnow()
+                av.ai_misses = 0
+                name = result.get("cat_name")
+                if self._ai_identify_enabled and name in self.cat_names:
+                    av.ai_votes.append((name, str(result.get("confidence", "medium"))))
+            else:
+                av.ai_misses += 1
+            if av.ai_misses >= 2 and av.last_seen is not None:
+                av.ended_by = "camera_cat_gone"
+                if self._end_timer:
+                    self._end_timer()
+                    self._end_timer = None
+                self._pending_end = av.last_seen + timedelta(seconds=15)
+                _LOGGER.debug("%s: camera saw the cat leave; ending visit", self.name)
+                self._end_visit()
+                return
+        self._schedule_track(av, TRACK_INTERVAL)
+
     async def _confirm_still_in_box(self, av: ActiveVisit) -> None:
         """Before a 'still in the box' alert, check with the camera that a cat is really there.
 
@@ -1471,25 +1536,48 @@ class LitterMonitor:
         self.hass.bus.async_fire(EVENT_ALERT, {"entry_id": self.entry.entry_id, "box": self.name, **alert})
         _LOGGER.info("%s alert: %s", self.name, message)
 
-        target = self.cfg.get(CONF_NOTIFY)
-        if target:
-            domain, _, service = target.partition(".")
-            if not service:
-                domain, service = "notify", target
-            data: dict[str, Any] = {"title": f"🐾 {self.name}", "message": message}
-            if image and image.startswith("/media/"):
-                data["data"] = {"image": image}
-            self._spawn(self._send_notification(domain, service, data), "notify")
-        else:
-            persistent_notification.async_create(
-                self.hass, message, title=f"🐾 {self.name}", notification_id=f"{DOMAIN}_{alert['id']}"
-            )
+        self._spawn(self.async_notify(message, image), "notify")
 
-    async def _send_notification(self, domain: str, service: str, data: dict[str, Any]) -> None:
-        try:
-            await self.hass.services.async_call(domain, service, data, blocking=True)
-        except (HomeAssistantError, ValueError) as err:
-            _LOGGER.warning("Notification via %s.%s failed: %s", domain, service, err)
+    async def async_notify(self, message: str, image: str | None = None) -> bool:
+        """Send to the configured notify service (with the photo when there is one).
+
+        If that fails, or none is set, a Home Assistant notification is created instead,
+        so an alert is never silently lost. The outcome is kept in `last_notification`.
+        """
+        title = f"🐾 {self.name}"
+        target = self.cfg.get(CONF_NOTIFY)
+        now = dt_util.utcnow().isoformat()
+        if not target:
+            persistent_notification.async_create(self.hass, message, title=title)
+            self.last_notification = {"time": now, "via": "persistent_notification", "ok": True}
+            self._notify()
+            return True
+        domain, _, service = target.partition(".")
+        if not service:
+            domain, service = "notify", target
+        data: dict[str, Any] = {"title": title, "message": message}
+        if image and image.startswith("/media/"):
+            data["data"] = {"image": image}
+        error = None
+        for attempt in (data, {"title": title, "message": message}):
+            try:
+                await self.hass.services.async_call(domain, service, attempt, blocking=True)
+                error = None
+                break
+            except Exception as err:  # noqa: BLE001 - any failure must be visible, not lost in a task
+                error = f"{type(err).__name__}: {err}"
+                if attempt is not data or "data" not in data:
+                    break  # retried without the photo already (or there was none)
+        self.last_notification = {"time": now, "via": f"{domain}.{service}", "ok": error is None, "error": error}
+        self._notify()
+        if error:
+            _LOGGER.warning("Notification via %s.%s failed: %s", domain, service, error)
+            persistent_notification.async_create(
+                self.hass,
+                f"{message}\n\n(Could not send this to {domain}.{service}: {error})",
+                title=title,
+            )
+        return error is None
 
     # --------------------------------------------------------- schedules
     @callback

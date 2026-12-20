@@ -3,6 +3,18 @@
 Versions follow [semantic versioning](https://semver.org): MAJOR.MINOR.PATCH.
 Patch = fixes, minor = new features (settings keep working), major = something you need to reconfigure.
 
+## 0.5.4
+- A visit reported by an occupancy sensor (e.g. the Popur's "cat present") is never thrown away because
+  the AI missed the cat in a dark night-vision picture.
+- The AI prompt now explains black-and-white night vision and dark / long-haired cats, and only counts
+  a cat in, on or leaning into the box.
+- While a sensor says a cat is in, the camera keeps looking every 30 s. Once it has seen the cat and then
+  twice sees no cat, the visit ends 15 s after the last sighting (`ended_by: camera_cat_gone`), so
+  visits are no longer stretched by the Popur keeping "cat present" on. These looks also vote on which cat it is.
+- Notifications: a "Send test notification" button; if the phone rejects the photo the alert is re-sent
+  without it; if sending fails the alert appears as a Home Assistant notification with the error, and the
+  last result is shown on the "Active alerts" sensor (`last_notification`).
+
 ## 0.5.3
 - Popur S7 quirks handled (found on a real box):
   - the Popur only reports "cat left" when the cat did NOT go; after a productive visit "cat present"

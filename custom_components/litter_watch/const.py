@@ -19,6 +19,9 @@ ID_LITTER_BOX = "litter_box"  # the litter box's own pet attribution wins
 ID_WEIGHT = "weight"  # LitterWatch's weight matching wins
 REFERENCE_FOLDER = "reference"  # /media/litter_watch/reference/<cat>.jpg
 AI_SNAPSHOT_TIMES = (4, 12, 25)  # seconds into a visit
+TRACK_START = 45  # then keep looking every TRACK_INTERVAL s to see when the cat leaves
+TRACK_INTERVAL = 30
+TRACK_MAX = 30 * 60
 
 # --- detection section -----------------------------------------------------
 SECTION_DETECTION = "detection"
