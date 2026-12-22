@@ -4,6 +4,12 @@
 [![Add integration](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=litter_watch)
 [![Buy me a coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-%E2%98%95-FFDD00)](https://buymeacoffee.com/marktiddy)
 
+> ⚠️ **Beta.** LitterWatch is new and still being tuned on real litter boxes. Expect rough edges: visit timing,
+> cat recognition (especially on dark night-vision pictures) and alert thresholds may need adjusting for your setup,
+> and settings can change between versions (see the [changelog](CHANGELOG.md)). It is **not** a medical device:
+> it can miss things or raise false alarms, so always trust your own eyes and your vet.
+> Please [report problems](https://github.com/marktiddy/litter-watch/issues).
+
 LitterWatch is a do-it-yourself version of an AI litter box camera. It runs entirely on your own hardware: an ordinary camera, Home Assistant and (optionally) a local Ollama vision model. Nothing goes to the cloud and there's no subscription.
 
 > 🐾 **Works great with the Popur S7.** Pair it with the community [Popur S7 integration](https://github.com/BookCatKid/popur-s7-ha) and LitterWatch picks up your pets, their weights, whether each visit "produced" anything, and the self-clean cycle automatically. See [Popur S7 setup](#3-popur-s7-setup-keep-the-box-in-the-popur-app).
