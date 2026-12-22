@@ -890,3 +890,26 @@ async def test_notifications_reach_phone_or_fall_back(hass, freezer, camera_imag
     hass.services.async_remove("notify", "mobile_app_markphone")
     assert await m.async_notify("hello") is False
     assert m.last_notification["ok"] is False and "mobile_app_markphone" in m.last_notification["via"]
+
+
+async def test_notify_every_visit(hass, freezer, camera_image):
+    from homeassistant.core import ServiceCall
+
+    sent = []
+
+    async def phone(call: ServiceCall):
+        sent.append((call.data["message"], (call.data.get("data") or {}).get("image")))
+
+    hass.services.async_register("notify", "mobile_app_markphone", phone)
+    hass.states.async_set("binary_sensor.cat_present", "off")
+    entry = await setup(hass, presence_entity="binary_sensor.cat_present", cats="Goliath",
+                        notify_service="notify.mobile_app_markphone", frequent_visits_count=0)
+    await visit(hass, freezer, seconds=200)
+    assert sent == []  # off by default
+    hass.config_entries.async_update_entry(entry, options={**entry.options, "notify_every_visit": True})
+    await hass.async_block_till_done()
+    await visit(hass, freezer, seconds=200)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert len(sent) == 1
+    msg, image = sent[0]
+    assert msg.startswith("Goliath used the litter box: 3 min") and image.startswith("/media/local/litter_watch/")

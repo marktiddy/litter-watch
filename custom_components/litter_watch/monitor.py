@@ -64,6 +64,7 @@ from .const import (
     CONF_NO_BUSINESS_COUNT,
     CONF_NO_VISIT_HOURS,
     CONF_NOTIFY,
+    CONF_NOTIFY_VISITS,
     CONF_OLLAMA_MODEL,
     CONF_OLLAMA_URL,
     CONF_POLL_INTERVAL,
@@ -719,6 +720,7 @@ class LitterMonitor:
         self._save()
         self._notify()
         self.hass.bus.async_fire(EVENT_VISIT, {"entry_id": self.entry.entry_id, "box": self.name, **record})
+        self._notify_visit(record)
 
     def _identify(self, record: dict[str, Any], device_cat: str | None, ai_cat: str | None) -> None:
         """Pick the cat, trusting the sources in the order the user chose."""
@@ -1043,6 +1045,7 @@ class LitterMonitor:
             self._check_no_business(target["cat"])
             self._check_long_visit(target)
             self.hass.bus.async_fire(EVENT_VISIT, {"entry_id": self.entry.entry_id, "box": self.name, **target})
+            self._notify_visit(target)
         else:
             if box_duration is not None:
                 target["box_duration_s"] = box_duration
@@ -1537,6 +1540,19 @@ class LitterMonitor:
         _LOGGER.info("%s alert: %s", self.name, message)
 
         self._spawn(self.async_notify(message, image), "notify")
+
+    @callback
+    def _notify_visit(self, record: dict[str, Any]) -> None:
+        """Optional notification for every visit, e.g. 'Goliath used the litter box: 3 min · did business'."""
+        if not self.cfg.get(CONF_NOTIFY_VISITS):
+            return
+        from .logbook import visit_summary  # local import: logbook imports nothing from here
+
+        cat = record.get("cat") or UNKNOWN_CAT
+        who = cat if cat != UNKNOWN_CAT else "A cat"
+        summary = visit_summary(record)
+        message = f"{who} used the litter box" + (f": {summary}" if summary else "")
+        self._spawn(self.async_notify(message, record.get("cat_snapshot") or record.get("litter_snapshot")), "visit notification")
 
     async def async_notify(self, message: str, image: str | None = None) -> bool:
         """Send to the configured notify service (with the photo when there is one).

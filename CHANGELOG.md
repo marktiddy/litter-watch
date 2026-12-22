@@ -3,6 +3,10 @@
 Versions follow [semantic versioning](https://semver.org): MAJOR.MINOR.PATCH.
 Patch = fixes, minor = new features (settings keep working), major = something you need to reconfigure.
 
+## 0.6.0
+- New setting "Notify me about every visit" (Alerts section, off by default): one notification per visit
+  with the cat's photo, e.g. "Goliath used the litter box: 3 min · did business · normal stool".
+
 ## 0.5.4
 - A visit reported by an occupancy sensor (e.g. the Popur's "cat present") is never thrown away because
   the AI missed the cat in a dark night-vision picture.

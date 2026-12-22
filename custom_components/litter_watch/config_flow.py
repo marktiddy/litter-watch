@@ -33,6 +33,7 @@ from .const import (
     CONF_NAME,
     CONF_NO_VISIT_HOURS,
     CONF_NOTIFY,
+    CONF_NOTIFY_VISITS,
     CONF_OLLAMA_MODEL,
     CONF_OLLAMA_URL,
     CONF_NO_BUSINESS_COUNT,
@@ -142,6 +143,7 @@ def build_schema(cur: dict[str, Any], include_name: bool) -> vol.Schema:
     alerts = vol.Schema(
         {
             _opt(CONF_NOTIFY, c): sel.TextSelector(),
+            vol.Required(CONF_NOTIFY_VISITS, default=c[CONF_NOTIFY_VISITS]): sel.BooleanSelector(),
             vol.Required(CONF_LONG_VISIT, default=c[CONF_LONG_VISIT]): _num(0, 60, 0.5, "min"),
             vol.Required(CONF_STUCK_MINUTES, default=c[CONF_STUCK_MINUTES]): _num(0, 120, 1, "min"),
             vol.Required(CONF_FREQ_COUNT, default=c[CONF_FREQ_COUNT]): _num(0, 20, 1),

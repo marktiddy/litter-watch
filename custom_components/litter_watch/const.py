@@ -55,6 +55,7 @@ CONF_ANALYSIS_DELAY = "analysis_delay"
 # --- alerts section ----------------------------------------------------------
 SECTION_ALERTS = "alerts"
 CONF_NOTIFY = "notify_service"
+CONF_NOTIFY_VISITS = "notify_every_visit"
 CONF_LONG_VISIT = "long_visit_minutes"  # floor for the "unusually long" check
 CONF_STUCK_MINUTES = "still_in_box_minutes"  # live alert while the cat is still in there
 CONF_CSV_LOG = "csv_log"
@@ -94,6 +95,7 @@ SECTIONS: dict[str, list[str]] = {
     ],
     SECTION_ALERTS: [
         CONF_NOTIFY,
+        CONF_NOTIFY_VISITS,
         CONF_LONG_VISIT,
         CONF_STUCK_MINUTES,
         CONF_FREQ_COUNT,
@@ -134,6 +136,7 @@ DEFAULTS: dict = {
     CONF_AI_STOOL: True,
     CONF_ANALYSIS_DELAY: 15,
     CONF_NOTIFY: None,
+    CONF_NOTIFY_VISITS: False,
     CONF_LONG_VISIT: 8.0,
     CONF_STUCK_MINUTES: 15.0,
     CONF_CSV_LOG: True,
