@@ -81,6 +81,7 @@ from .const import (
     DOMAIN,
     EVENT_ALERT,
     AI_SNAPSHOT_TIMES,
+    CONFIRM_WAIT,
     TRACK_INTERVAL,
     TRACK_MAX,
     TRACK_START,
@@ -159,6 +160,7 @@ class ActiveVisit:
     ended_by: str | None = None
     raise_still_in_box: Callable[[], None] | None = None
     ai_misses: int = 0
+    seen_image: bytes | None = None  # a snapshot in which the AI did see the cat
 
     def cancel_timers(self) -> None:
         for cancel in self.timers:
@@ -378,7 +380,11 @@ class LitterMonitor:
     # --------------------------------------------------------------- stats
     def visits_since(self, since: datetime, cat: str | None = None) -> list[dict[str, Any]]:
         ts = since.timestamp()
-        return [v for v in self.visits if v["start_ts"] >= ts and (cat is None or v.get("cat") == cat)]
+        return [
+            v
+            for v in self.visits
+            if v["start_ts"] >= ts and not v.get("pending") and (cat is None or v.get("cat") == cat)
+        ]
 
     def visits_today(self, cat: str | None = None) -> int:
         return len(self.visits_since(dt_util.start_of_local_day(), cat))
@@ -402,7 +408,7 @@ class LitterMonitor:
 
     def last_visit(self, cat: str | None = None) -> dict[str, Any] | None:
         for visit in reversed(self.visits):
-            if cat is None or visit.get("cat") == cat:
+            if not visit.get("pending") and (cat is None or visit.get("cat") == cat):
                 return visit
         return None
 
@@ -613,6 +619,8 @@ class LitterMonitor:
         self.last_ai_error = None
         if result.get("cat_present"):
             av.last_seen = dt_util.utcnow()
+            if av.seen_image is None:
+                av.seen_image = img
         if verify:
             av.verified = bool(result.get("cat_present"))
         name = result.get("cat_name")
@@ -670,18 +678,20 @@ class LitterMonitor:
             "ai_cat": av.ai_cat,
             "ai_votes": [f"{n} ({c})" for n, c in av.ai_votes],
             "box_cat": av.device_cat,
+            "ai_saw_cat": av.last_seen is not None,
+            "pending": True,
         }
         if record["box_business"] is None:
             record["box_business"] = self._take_outcome(av.start.timestamp())
         self._fuse_business(record)
         self._identify(record, av.device_cat, av.ai_cat)
-        if av.cat_image:
-            record["cat_snapshot"] = await self._save_image(av.cat_image, record, "cat")
+        photo = av.seen_image or av.cat_image  # prefer a frame the AI actually saw the cat in
+        if photo:
+            record["cat_snapshot"] = await self._save_image(photo, record, "cat")
         self.visits.append(record)
         self._prune()
         self._save()
         self._notify()
-        self._check_frequency(record)
         if av.stuck_alerted:
             record["long_alerted"] = True
 
@@ -715,12 +725,66 @@ class LitterMonitor:
         # Only now is everything known: litter box outcome, AI before/after check, scale.
         record["analyzed"] = True
         self._fuse_business(record)
-        self._check_no_business(record["cat"])
-        self._check_long_visit(record)
+        if not self._needs_confirmation or self._cat_evidence(record):
+            self._confirm_visit(record)
+        else:
+            # The sensor fired but nobody has seen a cat yet: a person near the Popur's radar,
+            # or a dark cat the camera missed. Wait for the litter box's own pet record / clean.
+            _LOGGER.debug("%s: visit %s waits for proof that a cat was there", self.name, record["id"])
+
+            @callback
+            def expire(_now: datetime) -> None:
+                if record.get("pending") and record in self.visits:
+                    self.visits.remove(record)
+                    self._discard("no cat seen and the litter box recorded no pet (probably a person)")
+                    self._save()
+                    self._notify()
+
+            self._unsubs.append(async_call_later(self.hass, CONFIRM_WAIT, expire))
+            self._save()
+            self._notify()
+
+    @property
+    def _needs_confirmation(self) -> bool:
+        """Only a sensor-started visit can be a person; and only with something to check it."""
+        return self.presence_source == SOURCE_SENSOR and (self.ollama is not None or self.popur is not None)
+
+    def _cat_evidence(self, record: dict[str, Any]) -> bool:
+        """Anything that a person walking past would not produce."""
+        if (
+            record.get("ai_saw_cat")
+            or record.get("box_cat")
+            or record.get("box_record_time")
+            or record.get("weight_kg")
+            or record.get("business") is True
+            or record.get("cat_source") == "manual"
+        ):
+            return True
+        # A long stay that the litter box itself calls "left without business" is the
+        # straining pattern: never explain that away as a person, even if it was too dark
+        # for the camera.
+        long_floor = float(self.cfg[CONF_LONG_VISIT]) * 60 or 480
+        return record.get("box_business") is False and (record.get("duration_s") or 0) >= long_floor
+
+    @callback
+    def _confirm_visit(self, record: dict[str, Any]) -> None:
+        """A cat was really there: count it, check the alerts and tell the user."""
+        if not record.pop("pending", False) and record.get("confirmed"):
+            return
+        record["confirmed"] = True
+        self._check_frequency(record)
+        if record.get("analyzed"):
+            self._check_no_business(record["cat"])
+            self._check_long_visit(record)
+            self.hass.bus.async_fire(EVENT_VISIT, {"entry_id": self.entry.entry_id, "box": self.name, **record})
+            self._notify_visit(record)
         self._save()
         self._notify()
-        self.hass.bus.async_fire(EVENT_VISIT, {"entry_id": self.entry.entry_id, "box": self.name, **record})
-        self._notify_visit(record)
+
+    @callback
+    def _maybe_confirm(self, record: dict[str, Any]) -> None:
+        if record.get("pending") and record.get("analyzed") and self._cat_evidence(record):
+            self._confirm_visit(record)
 
     def _identify(self, record: dict[str, Any], device_cat: str | None, ai_cat: str | None) -> None:
         """Pick the cat, trusting the sources in the order the user chose."""
@@ -1025,6 +1089,7 @@ class LitterMonitor:
                 "cat_snapshot": None,
                 "litter_snapshot": None,
                 "detected_by": "litter_box",
+                "confirmed": True,
                 "business": None,
                 "box_business": self._take_outcome(now.timestamp()),
                 "ai_business": None,
@@ -1053,6 +1118,7 @@ class LitterMonitor:
                     target["duration_s"] = box_duration
             if rec_dt is not None:
                 target["box_record_time"] = rec_dt.isoformat()
+            self._maybe_confirm(target)
             if kg:
                 target["weight_kg"] = kg
             if cat:
@@ -1140,9 +1206,10 @@ class LitterMonitor:
             if visit.get("box_business") is None:
                 visit["box_business"] = business
                 self._fuse_business(visit)
+                self._maybe_confirm(visit)
                 self._save()
                 self._notify()
-                if visit.get("analyzed"):
+                if visit.get("analyzed") and not visit.get("pending"):
                     self._check_no_business(visit["cat"])
                     self._check_long_visit(visit)
                 return
@@ -1202,6 +1269,7 @@ class LitterMonitor:
                 changed = True
         if changed:
             self._fuse_business(visit)
+            self._maybe_confirm(visit)
             self._save()
             self._notify()
 
@@ -1305,6 +1373,8 @@ class LitterMonitor:
             if result.get("cat_present"):
                 av.last_seen = dt_util.utcnow()
                 av.ai_misses = 0
+                if av.seen_image is None and img is not None:
+                    av.seen_image = img
                 name = result.get("cat_name")
                 if self._ai_identify_enabled and name in self.cat_names:
                     av.ai_votes.append((name, str(result.get("confidence", "medium"))))
@@ -1634,6 +1704,8 @@ class LitterMonitor:
         labels: dict[str, str] = {}
         seen: set[str] = set()
         for v in reversed(self.visits[-self.HISTORY_SIZE :]):
+            if v.get("pending"):
+                continue
             when = dt_util.as_local(dt_util.utc_from_timestamp(v["start_ts"]))
             parts = [when.strftime("%a %d %b %H:%M"), v.get("cat") or UNKNOWN_CAT]
             if v.get("duration_s"):
@@ -1655,7 +1727,7 @@ class LitterMonitor:
             for v in reversed(self.visits):
                 if v["id"] == self._history_id:
                     return v
-        return self.visits[-1]
+        return self.last_visit()
 
     @callback
     def select_history(self, visit_id: str) -> None:

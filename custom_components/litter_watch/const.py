@@ -22,6 +22,7 @@ AI_SNAPSHOT_TIMES = (4, 12, 25)  # seconds into a visit
 TRACK_START = 45  # then keep looking every TRACK_INTERVAL s to see when the cat leaves
 TRACK_INTERVAL = 30
 TRACK_MAX = 30 * 60
+CONFIRM_WAIT = 20 * 60  # how long a visit nobody saw a cat in may wait for the litter box's own record
 
 # --- detection section -----------------------------------------------------
 SECTION_DETECTION = "detection"

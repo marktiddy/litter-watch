@@ -3,6 +3,14 @@
 Versions follow [semantic versioning](https://semver.org): MAJOR.MINOR.PATCH.
 Patch = fixes, minor = new features (settings keep working), major = something you need to reconfigure.
 
+## 0.6.1
+- Person vs cat: a visit started by the Popur's "cat present" (whose radar also sees people) only counts,
+  notifies and raises alerts once there is proof a cat was there: the camera AI saw a cat, the Popur wrote a
+  pet record (weight), something was left behind, or (straining pattern) a long stay the Popur reports as
+  "left without business". Otherwise it waits up to 20 minutes for the Popur's record and is then dropped
+  ("probably a person", see the Ignored detections sensor).
+- Visit photos and notifications use a frame in which the AI actually saw the cat, not an empty box.
+
 ## 0.6.0
 - New setting "Notify me about every visit" (Alerts section, off by default): one notification per visit
   with the cat's photo, e.g. "Goliath used the litter box: 3 min · did business · normal stool".

@@ -106,6 +106,8 @@ Once the S7 is paired with the Popur app, you can't move it to Smart Life or Tuy
 
 Extra entities when a Popur is linked: **Visits without business today**, for the box and for each cat. There's also an alert, **Alert after this many visits without business** (default 3 within the frequent-visits window). Repeated unproductive trips are the classic sign of cystitis or a urinary blockage.
 
+**People near the box.** The Popur's "cat present" uses radar, which can also see people. LitterWatch only counts a visit once it has proof of a cat: the camera saw one, the Popur recorded a pet weight, something was left behind, or a long stay that the Popur reports as "left without business". If the Popur keeps triggering on people, turn down its **Radar range** and **Radar sensitivity** (number entities on the Popur device).
+
 Notes:
 
 - Popur's per-pet records come from its cloud about 45 s after the cat leaves. LitterWatch fills them in when they arrive.

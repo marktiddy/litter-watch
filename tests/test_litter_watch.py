@@ -571,9 +571,10 @@ async def test_long_visits_are_judged_per_cat_and_outcome(hass, freezer, camera_
     # 10 minutes with nothing produced: over 3 min, but under 2.5 x 6 min usual -> still no alert
     await popur_visit(hass, freezer, ids, seconds=600, business=False)
     assert "long_visit" not in events
-    # 16 minutes with nothing produced -> alert (the live 15 min "still in box" one fires first)
+    # 21 minutes with nothing produced -> alert (the live "still in box" one, 15 min + the
+    # Popur's 5 min clean delay, fires first)
     await tick(hass, freezer, 3600)
-    await popur_visit(hass, freezer, ids, seconds=16 * 60, business=False)
+    await popur_visit(hass, freezer, ids, seconds=21 * 60, business=False)
     assert events.count("long_visit") == 1  # live alert, end-of-visit check doesn't repeat it
 
 
@@ -913,3 +914,68 @@ async def test_notify_every_visit(hass, freezer, camera_image):
     assert len(sent) == 1
     msg, image = sent[0]
     assert msg.startswith("Goliath used the litter box: 3 min") and image.startswith("/media/local/litter_watch/")
+
+
+
+async def test_person_near_the_popur_is_not_a_visit(hass, freezer, camera_image):
+    """The Popur's radar fires for a person; the camera sees no cat and the box records no pet."""
+    box_id, ids = _popur_registry(hass)
+    from homeassistant.core import ServiceCall
+    sent = []
+
+    async def phone(call: ServiceCall):
+        sent.append(call.data["message"])
+
+    hass.services.async_register("notify", "mobile_app_markphone", phone)
+    seen = []
+
+    async def ask(self, prompt, images, schema, timeout=240):
+        if "cat_present" in json.dumps(schema):
+            p = seen.pop(0) if seen else False
+            return {"cat_present": p, "cat_name": "Goliath" if p else "unknown", "confidence": "high"}
+        return {"new_deposit": False, "deposit_confidence": "high", "stool_visible": False,
+                "urine_clump_visible": False, "consistency": "none_visible", "blood_visible": False,
+                "abnormal": False, "notes": ""}
+
+    with patch("custom_components.litter_watch.ollama.OllamaClient.ask_json", ask):
+        entry = await setup(hass, cats="Goliath\nColbie", popur_device=box_id, ollama_url="http://o:11434",
+                            notify_service="notify.mobile_app_markphone", notify_every_visit=True,
+                            frequent_visits_count=0)
+        m = entry.runtime_data
+        # Person walks past: Popur says 'cat present' for 40 s, camera sees nobody in the box
+        hass.states.async_set(ids["cat_present"], "on"); await hass.async_block_till_done()
+        for _ in range(4):
+            await tick_plain(hass, freezer, 10)
+        hass.states.async_set(ids["cat_present"], "off"); await hass.async_block_till_done()
+        for _ in range(4):
+            await tick_plain(hass, freezer, 10)
+        assert sent == [] and hass.states.get("sensor.box_visits_today").state == "0"
+        await tick_plain(hass, freezer, 20 * 60)
+        assert m.visits == [] and "person" in m.last_discard_reason
+
+        # Dark cat: camera can't see him, but the Popur's pet record arrives -> counted + notified
+        start = dt_util.utcnow()
+        hass.states.async_set(ids["cat_present"], "on"); await hass.async_block_till_done()
+        for _ in range(9):
+            await tick_plain(hass, freezer, 10)
+        hass.states.async_set(ids["cat_present"], "off"); await hass.async_block_till_done()
+        for _ in range(4):
+            await tick_plain(hass, freezer, 10)
+        assert sent == []
+        hass.states.async_set(ids["Mochi"], dt_util.utcnow().isoformat(),
+                              {"event_type": "visit_recorded", "weight_g": 3370, "duration_s": 80,
+                               "record_time": (start + timedelta(seconds=120)).isoformat()})
+        await tick_plain(hass, freezer, 1)
+        assert len(m.visits) == 1 and not m.visits[0].get("pending")
+        assert len(sent) == 1 and "used the litter box" in sent[0]
+
+        # Cat seen by the camera: notified straight away, with the frame where he was seen
+        await tick_plain(hass, freezer, 600)
+        seen.extend([True, True, True])
+        hass.states.async_set(ids["cat_present"], "on"); await hass.async_block_till_done()
+        for _ in range(4):
+            await tick_plain(hass, freezer, 10)
+        hass.states.async_set(ids["cat_present"], "off"); await hass.async_block_till_done()
+        for _ in range(4):
+            await tick_plain(hass, freezer, 10)
+        assert len(sent) == 2 and sent[1].startswith("Goliath used the litter box")
