@@ -46,6 +46,7 @@ from .const import (
     CONF_ANALYSIS_DELAY,
     CONF_CAMERA,
     CONF_CAMERA_MOTION,
+    CONF_CROP,
     CONF_CATS,
     CONF_FREQ_COUNT,
     CONF_FREQ_WINDOW,
@@ -103,9 +104,19 @@ from .helpers import (
     identify_by_weight,
     median,
     parse_cats,
+    parse_crop,
     to_grams,
 )
-from .ollama import STOOL_COMPARE_PROMPT, STOOL_PROMPT, STOOL_SCHEMA, OllamaClient, OllamaError, cat_prompt, shrink_jpeg
+from .ollama import (
+    STOOL_COMPARE_PROMPT,
+    STOOL_PROMPT,
+    STOOL_SCHEMA,
+    OllamaClient,
+    OllamaError,
+    cat_in_box,
+    cat_prompt,
+    shrink_jpeg,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -199,6 +210,11 @@ class LitterMonitor:
                 elif event_entity not in cat.entities:
                     cat.entities.append(event_entity)
         self.cat_names = [c.name for c in self.cats]
+        try:
+            self.crop = parse_crop(self.cfg.get(CONF_CROP))
+        except ValueError as err:
+            _LOGGER.error("%s: ignoring camera crop: %s", self.name, err)
+            self.crop = None
         self.presence_entity: str | None = self.cfg.get(CONF_PRESENCE) or (self.popur and self.popur.presence) or None
         self.box_cleaning = False
         # How the litter looked before the next visit: the photo after the last visit,
@@ -609,7 +625,7 @@ class LitterMonitor:
         try:
             if identify:
                 refs = await self.hass.async_add_executor_job(self._load_references)
-            small = await self.hass.async_add_executor_job(shrink_jpeg, img)
+            small = await self.hass.async_add_executor_job(shrink_jpeg, img, 1024, self.crop)
             prompt, schema = cat_prompt([(c.name, c.description) for c in self.cats], [n for n, _ in refs])
             result = await self.ollama.ask_json(prompt, [*(b for _, b in refs), small], schema)
         except (OllamaError, OSError) as err:
@@ -617,12 +633,12 @@ class LitterMonitor:
             _LOGGER.warning("%s: cat check failed: %s", self.name, err)
             return
         self.last_ai_error = None
-        if result.get("cat_present"):
+        if cat_in_box(result):
             av.last_seen = dt_util.utcnow()
             if av.seen_image is None:
                 av.seen_image = img
         if verify:
-            av.verified = bool(result.get("cat_present"))
+            av.verified = bool(cat_in_box(result))
         name = result.get("cat_name")
         if identify and name in self.cat_names and result.get("cat_present", True):
             av.ai_votes.append((name, str(result.get("confidence", "medium"))))
@@ -832,9 +848,9 @@ class LitterMonitor:
             return None
         compare = before is not None and fresh
         try:
-            small = await self.hass.async_add_executor_job(shrink_jpeg, img)
+            small = await self.hass.async_add_executor_job(shrink_jpeg, img, 1024, self.crop)
             if compare:
-                small_before = await self.hass.async_add_executor_job(shrink_jpeg, before)
+                small_before = await self.hass.async_add_executor_job(shrink_jpeg, before, 1024, self.crop)
                 result = await self.ollama.ask_json(STOOL_COMPARE_PROMPT, [small_before, small], STOOL_SCHEMA)
             else:
                 result = await self.ollama.ask_json(STOOL_PROMPT, small, STOOL_SCHEMA)
@@ -1363,14 +1379,14 @@ class LitterMonitor:
         result = None
         if img is not None:
             try:
-                small = await self.hass.async_add_executor_job(shrink_jpeg, img)
+                small = await self.hass.async_add_executor_job(shrink_jpeg, img, 1024, self.crop)
                 result = await self.ollama.ask_json(prompt, small, schema)  # type: ignore[union-attr]
             except (OllamaError, OSError) as err:
                 self.last_ai_error = str(err)
         if self._active is not av:
             return
         if result is not None:
-            if result.get("cat_present"):
+            if cat_in_box(result):
                 av.last_seen = dt_util.utcnow()
                 av.ai_misses = 0
                 if av.seen_image is None and img is not None:
@@ -1409,12 +1425,12 @@ class LitterMonitor:
             if img is None:
                 break
             try:
-                small = await self.hass.async_add_executor_job(shrink_jpeg, img)
+                small = await self.hass.async_add_executor_job(shrink_jpeg, img, 1024, self.crop)
                 result = await self.ollama.ask_json(prompt, small, schema)  # type: ignore[union-attr]
             except (OllamaError, OSError) as err:
                 self.last_ai_error = str(err)
                 break
-            if result.get("cat_present"):
+            if cat_in_box(result):
                 av.last_seen = dt_util.utcnow()
                 break
             empty_looks += 1

@@ -39,10 +39,16 @@ def model_available(model: str, available: list[str]) -> bool:
     return False
 
 
-def shrink_jpeg(data: bytes, max_side: int = 1024) -> bytes:
-    """Downscale an image so prompts stay fast (runs in executor)."""
+def shrink_jpeg(
+    data: bytes, max_side: int = 1024, crop: tuple[float, float, float, float] | None = None
+) -> bytes:
+    """Downscale (and optionally crop to the litter box) so prompts stay fast (executor)."""
     with Image.open(io.BytesIO(data)) as src:
         img = src.convert("RGB")
+    if crop:
+        w, h = img.size
+        left, top, right, bottom = crop
+        img = img.crop((int(left * w), int(top * h), int(right * w), int(bottom * h)))
     img.thumbnail((max_side, max_side))
     out = io.BytesIO()
     img.save(out, format="JPEG", quality=85)
@@ -153,8 +159,12 @@ def cat_prompt(
         "The camera picture may be black-and-white night vision (infrared) and slightly fish-eye. A dark or "
         "black cat then looks like a dark grey furry shape; long-haired cats look fluffy without clear edges. "
         "Count it as a cat even if only its head, back or tail is visible.",
-        "1. Is a cat (any cat) in the litter box, on it, or leaning into it? A cat elsewhere in the room "
-        "does not count.",
+        "1. Is there a cat, and where is it? cat_location: \"in_box\" if it is standing, sitting or crouching "
+        "inside the litter box; \"entering\" if it is half in, climbing in or out, or leaning in with its head or "
+        "front paws inside; \"near_box\" if it is next to, behind, beside or on top of the box but not in it; "
+        "\"elsewhere\" if it is somewhere else in the room; \"none\" if no cat is visible. A cat sniffing at, "
+        "walking past or sitting beside the box is \"near_box\", not \"in_box\". cat_present is true only "
+        "for \"in_box\" or \"entering\".",
     ]
     if len(cats) > 1:
         lines.append(
@@ -173,13 +183,25 @@ def cat_prompt(
     schema = {
         "type": "object",
         "properties": {
+            "cat_location": {"type": "string", "enum": ["in_box", "entering", "near_box", "elsewhere", "none"]},
             "cat_present": {"type": "boolean"},
             "cat_name": {"type": "string", "enum": [*names, "unknown"]},
             "confidence": {"type": "string", "enum": ["low", "medium", "high"]},
         },
-        "required": ["cat_present", "cat_name", "confidence"],
+        "required": ["cat_location", "cat_present", "cat_name", "confidence"],
     }
     return "\n".join(lines), schema
+
+
+IN_BOX = ("in_box", "entering")
+
+
+def cat_in_box(result: dict[str, Any]) -> bool:
+    """True only for a cat in (or getting into) the box, not one sitting next to it."""
+    location = result.get("cat_location")
+    if location is not None:
+        return location in IN_BOX
+    return bool(result.get("cat_present"))
 
 
 _STOOL_FIELDS = """- new_deposit: did the cat leave anything NEW on this visit: a urine clump, wet or dark

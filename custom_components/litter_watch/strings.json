@@ -27,13 +27,15 @@
               "min_visit_seconds": "Ignore visits shorter than",
               "camera_motion": "Use camera motion when there is no sensor",
               "camera_poll_interval": "Camera check interval",
-              "camera_sensitivity": "Camera sensitivity (changed area)"
+              "camera_sensitivity": "Camera sensitivity (changed area)",
+              "camera_crop": "Litter box area in the picture (optional)"
             },
             "data_description": {
               "presence_off_delay": "How long the sensor must stay off before the visit counts as finished (cats step out and back in).",
               "min_visit_seconds": "Filters out cats walking past or sniffing.",
               "camera_motion": "Fallback only. A dedicated occupancy sensor is far more reliable.",
-              "camera_sensitivity": "Percentage of the picture that must differ from the empty box. Lower = more sensitive."
+              "camera_sensitivity": "Percentage of the picture that must differ from the empty box. Lower = more sensitive.",
+              "camera_crop": "Crop the camera picture to the litter box before the AI looks at it, so cats next to the box are not mistaken for visits. Four percentages: left, top, right, bottom, e.g. 20,10,80,90. Leave empty to use the whole picture."
             }
           },
           "weight": {
@@ -107,7 +109,8 @@
       "weight_range": "The lightest cat weight must be below the heaviest.",
       "cannot_connect": "Could not reach Ollama: {error_detail}",
       "model_not_found": "That model is not installed in Ollama. Installed: {models}. Pull it with 'ollama pull' followed by the model name, or pick one of these.",
-      "notify_not_found": "That notify service does not exist."
+      "notify_not_found": "That notify service does not exist.",
+      "invalid_crop": "Litter box area: {error_detail}"
     },
     "abort": {
       "already_configured": "This camera is already monitoring a litter box."
@@ -138,13 +141,15 @@
               "min_visit_seconds": "Ignore visits shorter than",
               "camera_motion": "Use camera motion when there is no sensor",
               "camera_poll_interval": "Camera check interval",
-              "camera_sensitivity": "Camera sensitivity (changed area)"
+              "camera_sensitivity": "Camera sensitivity (changed area)",
+              "camera_crop": "Litter box area in the picture (optional)"
             },
             "data_description": {
               "presence_off_delay": "How long the sensor must stay off before the visit counts as finished (cats step out and back in).",
               "min_visit_seconds": "Filters out cats walking past or sniffing.",
               "camera_motion": "Fallback only. A dedicated occupancy sensor is far more reliable.",
-              "camera_sensitivity": "Percentage of the picture that must differ from the empty box. Lower = more sensitive."
+              "camera_sensitivity": "Percentage of the picture that must differ from the empty box. Lower = more sensitive.",
+              "camera_crop": "Crop the camera picture to the litter box before the AI looks at it, so cats next to the box are not mistaken for visits. Four percentages: left, top, right, bottom, e.g. 20,10,80,90. Leave empty to use the whole picture."
             }
           },
           "weight": {
@@ -218,7 +223,8 @@
       "weight_range": "The lightest cat weight must be below the heaviest.",
       "cannot_connect": "Could not reach Ollama: {error_detail}",
       "model_not_found": "That model is not installed in Ollama. Installed: {models}. Pull it with 'ollama pull' followed by the model name, or pick one of these.",
-      "notify_not_found": "That notify service does not exist."
+      "notify_not_found": "That notify service does not exist.",
+      "invalid_crop": "Litter box area: {error_detail}"
     }
   },
   "selector": {

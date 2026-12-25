@@ -979,3 +979,57 @@ async def test_person_near_the_popur_is_not_a_visit(hass, freezer, camera_image)
         for _ in range(4):
             await tick_plain(hass, freezer, 10)
         assert len(sent) == 2 and sent[1].startswith("Goliath used the litter box")
+
+
+async def test_cat_next_to_the_box_is_not_a_visit(hass, freezer, camera_image):
+    """Popur radar fires because Colbie sits beside the box; the AI sees her, but not *in* it."""
+    from custom_components.litter_watch.helpers import parse_crop
+    from custom_components.litter_watch.ollama import cat_in_box, shrink_jpeg
+    import io as _io
+    from PIL import Image as _Image
+
+    assert cat_in_box({"cat_location": "near_box", "cat_present": True}) is False  # location wins
+    assert cat_in_box({"cat_location": "entering"}) and cat_in_box({"cat_present": True})
+    assert parse_crop("20,10,80,90") == (0.2, 0.1, 0.8, 0.9) and parse_crop("") is None
+    for bad in ("1,2,3", "80,10,20,90", "a,b,c,d"):
+        try:
+            parse_crop(bad)
+            raise AssertionError(bad)
+        except ValueError:
+            pass
+    small = shrink_jpeg(jpeg(), 1024, (0.25, 0.0, 0.75, 0.5))
+    assert _Image.open(_io.BytesIO(small)).size == (160, 120)
+
+    box_id, ids = _popur_registry(hass)
+    prompts = []
+
+    async def ask(self, prompt, images, schema, timeout=240):
+        if "cat_location" in json.dumps(schema):
+            prompts.append(prompt)
+            return {"cat_location": "near_box", "cat_present": True, "cat_name": "Colbie", "confidence": "high"}
+        return {"new_deposit": False, "deposit_confidence": "high", "stool_visible": False,
+                "urine_clump_visible": False, "consistency": "none_visible", "blood_visible": False,
+                "abnormal": False, "notes": ""}
+
+    with patch("custom_components.litter_watch.ollama.OllamaClient.ask_json", ask):
+        entry = await setup(hass, cats="Goliath\nColbie", popur_device=box_id, ollama_url="http://o:11434",
+                            frequent_visits_count=0, camera_crop="20,10,80,90")
+        m = entry.runtime_data
+        assert m.crop == (0.2, 0.1, 0.8, 0.9)
+        hass.states.async_set(ids["cat_present"], "on"); await hass.async_block_till_done()
+        for _ in range(6):
+            await tick_plain(hass, freezer, 10)
+        hass.states.async_set(ids["cat_present"], "off"); await hass.async_block_till_done()
+        for _ in range(4):
+            await tick_plain(hass, freezer, 10)
+        assert hass.states.get("sensor.box_visits_today").state == "0"
+        await tick_plain(hass, freezer, 20 * 60)
+        assert m.visits == [] and m.discarded == 1
+        assert "near_box" in prompts[0]
+
+
+async def test_crop_setting_validated(hass):
+    from custom_components.litter_watch.config_flow import validate
+    data = {**DEFAULTS, "cats": "", "camera_crop": "90,10,20,80"}
+    errors, ph = await validate(hass, data)
+    assert errors == {"base": "invalid_crop"} and "left < right" in ph["error_detail"]

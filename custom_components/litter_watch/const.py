@@ -31,6 +31,7 @@ CONF_MIN_VISIT = "min_visit_seconds"
 CONF_CAMERA_MOTION = "camera_motion"
 CONF_POLL_INTERVAL = "camera_poll_interval"
 CONF_SENSITIVITY = "camera_sensitivity"
+CONF_CROP = "camera_crop"  # "left,top,right,bottom" in % of the picture: where the litter box is
 
 # --- weight section --------------------------------------------------------
 SECTION_WEIGHT = "weight"
@@ -77,6 +78,7 @@ SECTIONS: dict[str, list[str]] = {
         CONF_CAMERA_MOTION,
         CONF_POLL_INTERVAL,
         CONF_SENSITIVITY,
+        CONF_CROP,
     ],
     SECTION_WEIGHT: [
         CONF_WEIGHT_ENABLED,
@@ -110,7 +112,7 @@ SECTIONS: dict[str, list[str]] = {
 }
 
 # Optional keys that may be cleared by the user (absent => None)
-OPTIONAL_KEYS = (CONF_POPUR_DEVICE, CONF_PRESENCE, CONF_WEIGHT_ENTITY, CONF_OLLAMA_URL, CONF_NOTIFY)
+OPTIONAL_KEYS = (CONF_CROP, CONF_POPUR_DEVICE, CONF_PRESENCE, CONF_WEIGHT_ENTITY, CONF_OLLAMA_URL, CONF_NOTIFY)
 
 DEFAULTS: dict = {
     CONF_NAME: "Litter box",
@@ -124,6 +126,7 @@ DEFAULTS: dict = {
     CONF_CAMERA_MOTION: True,
     CONF_POLL_INTERVAL: 2,
     CONF_SENSITIVITY: 6,
+    CONF_CROP: None,
     CONF_WEIGHT_ENABLED: False,
     CONF_WEIGHT_ENTITY: None,
     CONF_WEIGHT_MODE: WEIGHT_MODE_CAT,

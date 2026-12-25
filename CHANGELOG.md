@@ -3,6 +3,12 @@
 Versions follow [semantic versioning](https://semver.org): MAJOR.MINOR.PATCH.
 Patch = fixes, minor = new features (settings keep working), major = something you need to reconfigure.
 
+## 0.6.2
+- The AI now says *where* the cat is (in the box, getting in, next to it, elsewhere). Only "in" or
+  "getting in" counts, so a cat sitting beside the box (which the Popur's radar notices) is no longer a visit.
+- New optional setting "Litter box area in the picture" (Visit detection): crop the camera picture to the box
+  before the AI looks at it, e.g. 20,10,80,90 (left, top, right, bottom in %).
+
 ## 0.6.1
 - Person vs cat: a visit started by the Popur's "cat present" (whose radar also sees people) only counts,
   notifies and raises alerts once there is proof a cat was there: the camera AI saw a cat, the Popur wrote a

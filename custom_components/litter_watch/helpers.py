@@ -21,6 +21,24 @@ class CatProfile:
     entities: list[str] = field(default_factory=list)
 
 
+def parse_crop(text: str | None) -> tuple[float, float, float, float] | None:
+    """'20,10,80,90' (percent: left, top, right, bottom) -> fractions; None when empty."""
+    if not text or not str(text).strip():
+        return None
+    parts = [p.strip().rstrip("%") for p in str(text).replace(";", ",").split(",")]
+    if len(parts) != 4:
+        raise ValueError("give four numbers: left, top, right, bottom (in %)")
+    try:
+        left, top, right, bottom = (float(p) / 100 for p in parts)
+    except ValueError as err:
+        raise ValueError("the four values must be numbers") from err
+    if not (0 <= left < right <= 1 and 0 <= top < bottom <= 1):
+        raise ValueError("each value must be 0-100, with left < right and top < bottom")
+    if (right - left) < 0.1 or (bottom - top) < 0.1:
+        raise ValueError("the area is too small")
+    return left, top, right, bottom
+
+
 class CatParseError(ValueError):
     """Raised for an invalid cat list."""
 

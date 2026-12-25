@@ -130,6 +130,10 @@ LitterWatch shrinks each image to 1024 px and sends it to Ollama, which must ans
 - In the dark, IR night vision only gives a grey picture, so colour (blood) can't be judged. A small warm LED strip that switches on with the occupancy sensor makes a big difference.
 - Snapshots are saved to `/media/litter_watch/<box>/<date>/` and deleted after the retention period (14 days by default). You can browse them in **Media → Local media**.
 
+- **Crop to the box.** If the camera also sees the room, set **Litter box area in the picture** (Visit detection
+  settings) to four percentages: left, top, right, bottom. For example, `20,10,80,90` keeps the middle of the picture.
+  The AI then only judges the box itself, and a cat sitting next to it isn't counted as a visit.
+
 ## 6. Entities
 
 For the box: *Cat in box*, *Health alert*, *Visits today*, *Time in box today*, *Average visits per day*, *Last visit*, *Last visit duration*, *Last cat*, *Litter check* (`normal`, `soft`, `diarrhea`, `hard_pellets`, `blood`, `none_visible`…), *Active alerts*, *Last cat snapshot* and *Last litter snapshot* images, *Monitoring* switch, and buttons for *Check litter now*, *Acknowledge alerts* and *Pause 15 min for cleaning*.

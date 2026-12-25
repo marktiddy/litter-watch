@@ -19,6 +19,7 @@ from .const import (
     CONF_ANALYSIS_DELAY,
     CONF_CAMERA,
     CONF_CAMERA_MOTION,
+    CONF_CROP,
     CONF_CATS,
     CONF_FREQ_COUNT,
     CONF_FREQ_WINDOW,
@@ -61,7 +62,7 @@ from .const import (
     WEIGHT_MODE_CAT,
     WEIGHT_MODE_SCALE,
 )
-from .helpers import CatParseError, parse_cats
+from .helpers import CatParseError, parse_cats, parse_crop
 from .ollama import OllamaClient, OllamaError, model_available
 
 
@@ -103,6 +104,7 @@ def build_schema(cur: dict[str, Any], include_name: bool) -> vol.Schema:
             vol.Required(CONF_CAMERA_MOTION, default=c[CONF_CAMERA_MOTION]): sel.BooleanSelector(),
             vol.Required(CONF_POLL_INTERVAL, default=c[CONF_POLL_INTERVAL]): _num(1, 30, 1, "s"),
             vol.Required(CONF_SENSITIVITY, default=c[CONF_SENSITIVITY]): _num(1, 50, 0.5, "%"),
+            _opt(CONF_CROP, c): sel.TextSelector(),
         }
     )
     weight = vol.Schema(
@@ -184,6 +186,11 @@ async def validate(hass: HomeAssistant, data: dict[str, Any]) -> tuple[dict[str,
         parse_cats(data.get(CONF_CATS))
     except CatParseError as err:
         errors[CONF_CATS] = "invalid_cats"
+        placeholders["error_detail"] = str(err)
+    try:
+        parse_crop(data.get(CONF_CROP))
+    except ValueError as err:
+        errors["base"] = "invalid_crop"
         placeholders["error_detail"] = str(err)
     if data.get(CONF_WEIGHT_ENABLED) and not data.get(CONF_WEIGHT_ENTITY) and not data.get(CONF_POPUR_DEVICE):
         errors["base"] = "weight_entity_required"
