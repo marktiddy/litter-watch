@@ -41,6 +41,7 @@ from .const import (
     ALERT_NO_VISIT,
     ALERT_STOOL,
     CONF_AI_IDENTIFY,
+    CONF_ALERT_HOURS,
     CONF_AI_STOOL,
     CONF_AI_VERIFY,
     CONF_ANALYSIS_DELAY,
@@ -383,7 +384,15 @@ class LitterMonitor:
 
     @property
     def active_alerts(self) -> list[dict[str, Any]]:
-        return [a for a in self.alerts if not a.get("acknowledged")]
+        """Unacknowledged alerts that are recent enough to still matter."""
+        hours = float(self.cfg.get(CONF_ALERT_HOURS) or 0)
+        cutoff = time.time() - hours * 3600 if hours > 0 else 0
+        return [a for a in self.alerts if not a.get("acknowledged") and a.get("ts", 0) >= cutoff]
+
+    @property
+    def latest_alert(self) -> dict[str, Any] | None:
+        active = self.active_alerts
+        return active[-1] if active else None
 
     @property
     def ai_enabled(self) -> bool:
@@ -1693,6 +1702,7 @@ class LitterMonitor:
     @callback
     def _on_hourly(self, _now: datetime) -> None:
         self._check_no_visits()
+        self._notify()  # old alerts expire: refresh Health alert
 
     @callback
     def _on_cleanup(self, _now: datetime) -> None:

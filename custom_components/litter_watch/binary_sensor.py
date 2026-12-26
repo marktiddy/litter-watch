@@ -48,7 +48,15 @@ class AlertSensor(LitterEntity, BinarySensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         active = self.monitor.active_alerts
-        return {"messages": [a["message"] for a in active[-5:]], "types": sorted({a["type"] for a in active})}
+        latest = active[-1] if active else None
+        return {
+            "reason": latest["message"] if latest else None,
+            "since": latest["time"] if latest else None,
+            "cat": latest["cat"] if latest else None,
+            "count": len(active),
+            "messages": [a["message"] for a in active[-5:]],
+            "types": sorted({a["type"] for a in active}),
+        }
 
 
 async def async_setup_entry(

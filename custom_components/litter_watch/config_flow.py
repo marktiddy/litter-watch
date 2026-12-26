@@ -14,6 +14,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import (
     CONF_AI_IDENTIFY,
+    CONF_ALERT_HOURS,
     CONF_AI_STOOL,
     CONF_AI_VERIFY,
     CONF_ANALYSIS_DELAY,
@@ -153,6 +154,7 @@ def build_schema(cur: dict[str, Any], include_name: bool) -> vol.Schema:
             vol.Required(CONF_NO_BUSINESS_COUNT, default=c[CONF_NO_BUSINESS_COUNT]): _num(0, 20, 1),
             vol.Required(CONF_MAX_DAILY, default=c[CONF_MAX_DAILY]): _num(0, 50, 1),
             vol.Required(CONF_NO_VISIT_HOURS, default=c[CONF_NO_VISIT_HOURS]): _num(0, 96, 1, "h"),
+            vol.Required(CONF_ALERT_HOURS, default=c[CONF_ALERT_HOURS]): _num(0, 168, 1, "h"),
             vol.Required(CONF_RETENTION, default=c[CONF_RETENTION]): _num(1, 365, 1, "days"),
             vol.Required(CONF_CSV_LOG, default=c[CONF_CSV_LOG]): sel.BooleanSelector(),
         }

@@ -89,7 +89,8 @@
               "no_business_count": "Alert after this many visits without business… (Popur)",
               "still_in_box_minutes": "Alert while a cat is still in the box after",
               "csv_log": "Keep a permanent visit log (CSV)",
-              "notify_every_visit": "Notify me about every visit"
+              "notify_every_visit": "Notify me about every visit",
+              "alert_active_hours": "Clear an alert automatically after"
             },
             "data_description": {
               "notify_service": "e.g. notify.mobile_app_pixel_8. Leave empty for Home Assistant notifications.",
@@ -97,7 +98,8 @@
               "long_visit_minutes": "A visit only counts as long when it is over this AND over 2.5× that cat's usual visit length (learned over 2 weeks). With a Popur linked, long visits that ended with business are ignored, so digging is fine.",
               "still_in_box_minutes": "Live alert for very long stays. 0 turns it off.",
               "csv_log": "Every visit is appended to /config/litter_watch/ (one CSV file per litter box), about 20 minutes after it, for spreadsheets.",
-              "notify_every_visit": "Sends a notification with the cat's photo after each visit, e.g. 'Goliath used the litter box: 3 min, did business'. Health alerts are sent either way."
+              "notify_every_visit": "Sends a notification with the cat's photo after each visit, e.g. 'Goliath used the litter box: 3 min, did business'. Health alerts are sent either way.",
+              "alert_active_hours": "Health alert turns off by itself once its alerts are this old. 0 keeps them until you press Acknowledge alerts."
             }
           }
         }
@@ -203,7 +205,8 @@
               "no_business_count": "Alert after this many visits without business… (Popur)",
               "still_in_box_minutes": "Alert while a cat is still in the box after",
               "csv_log": "Keep a permanent visit log (CSV)",
-              "notify_every_visit": "Notify me about every visit"
+              "notify_every_visit": "Notify me about every visit",
+              "alert_active_hours": "Clear an alert automatically after"
             },
             "data_description": {
               "notify_service": "e.g. notify.mobile_app_pixel_8. Leave empty for Home Assistant notifications.",
@@ -211,7 +214,8 @@
               "long_visit_minutes": "A visit only counts as long when it is over this AND over 2.5× that cat's usual visit length (learned over 2 weeks). With a Popur linked, long visits that ended with business are ignored, so digging is fine.",
               "still_in_box_minutes": "Live alert for very long stays. 0 turns it off.",
               "csv_log": "Every visit is appended to /config/litter_watch/ (one CSV file per litter box), about 20 minutes after it, for spreadsheets.",
-              "notify_every_visit": "Sends a notification with the cat's photo after each visit, e.g. 'Goliath used the litter box: 3 min, did business'. Health alerts are sent either way."
+              "notify_every_visit": "Sends a notification with the cat's photo after each visit, e.g. 'Goliath used the litter box: 3 min, did business'. Health alerts are sent either way.",
+              "alert_active_hours": "Health alert turns off by itself once its alerts are this old. 0 keeps them until you press Acknowledge alerts."
             }
           }
         }

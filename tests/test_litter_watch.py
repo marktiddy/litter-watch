@@ -1033,3 +1033,20 @@ async def test_crop_setting_validated(hass):
     data = {**DEFAULTS, "cats": "", "camera_crop": "90,10,20,80"}
     errors, ph = await validate(hass, data)
     assert errors == {"base": "invalid_crop"} and "left < right" in ph["error_detail"]
+
+
+async def test_alerts_show_reason_and_expire(hass, freezer, camera_image):
+    hass.states.async_set("binary_sensor.cat_present", "off")
+    entry = await setup(hass, presence_entity="binary_sensor.cat_present", cats="Solo",
+                        frequent_visits_count=2, frequent_visits_window=60, no_visit_hours=0)
+    for _ in range(2):
+        await visit(hass, freezer, seconds=30)
+        await tick(hass, freezer, 60)
+    st = hass.states.get("binary_sensor.box_health_alert")
+    assert st.state == "on" and st.attributes["reason"].startswith("Solo: 2 litter box visits")
+    assert hass.states.get("sensor.box_latest_alert").state.startswith("Solo: 2 litter box visits")
+    # 25 hours later it has cleared itself (hourly refresh)
+    for _ in range(25):
+        await tick(hass, freezer, 3600)
+    assert hass.states.get("binary_sensor.box_health_alert").state == "off"
+    assert hass.states.get("sensor.box_latest_alert").state == "No alerts"

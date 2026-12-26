@@ -3,6 +3,12 @@
 Versions follow [semantic versioning](https://semver.org): MAJOR.MINOR.PATCH.
 Patch = fixes, minor = new features (settings keep working), major = something you need to reconfigure.
 
+## 0.6.3
+- Health alert clears itself: alerts older than "Clear an alert automatically after" (default 24 h) stop
+  counting. Set 0 to keep them until "Acknowledge alerts".
+- The reason is visible: Health alert has `reason`, `since` and `cat` attributes, and a new "Latest alert"
+  sensor shows the message as its state.
+
 ## 0.6.2
 - The AI now says *where* the cat is (in the box, getting in, next to it, elsewhere). Only "in" or
   "getting in" counts, so a cat sitting beside the box (which the Popur's radar notices) is no longer a visit.

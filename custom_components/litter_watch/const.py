@@ -70,6 +70,7 @@ CONF_MAX_DAILY = "max_daily_visits"
 CONF_NO_BUSINESS_COUNT = "no_business_count"
 CONF_NO_VISIT_HOURS = "no_visit_hours"
 CONF_RETENTION = "snapshot_retention_days"
+CONF_ALERT_HOURS = "alert_active_hours"  # an alert clears itself after this long (0 = until acknowledged)
 
 SECTIONS: dict[str, list[str]] = {
     SECTION_DETECTION: [
@@ -106,6 +107,7 @@ SECTIONS: dict[str, list[str]] = {
         CONF_NO_BUSINESS_COUNT,
         CONF_MAX_DAILY,
         CONF_NO_VISIT_HOURS,
+        CONF_ALERT_HOURS,
         CONF_RETENTION,
         CONF_CSV_LOG,
     ],
@@ -150,6 +152,7 @@ DEFAULTS: dict = {
     CONF_MAX_DAILY: 8,
     CONF_NO_VISIT_HOURS: 24,
     CONF_RETENTION: 14,
+    CONF_ALERT_HOURS: 24,
 }
 
 UNKNOWN_CAT = "Unknown"

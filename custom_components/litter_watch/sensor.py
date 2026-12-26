@@ -157,6 +157,16 @@ def _build(monitor: LitterMonitor) -> list[SensorEntity]:
         ),
         LitterSensor(
             monitor,
+            "latest_alert",
+            "Latest alert",
+            lambda m, c: (m.latest_alert["message"][:250] if m.latest_alert else "No alerts"),
+            attrs=lambda m, c: (
+                {k: m.latest_alert.get(k) for k in ("time", "type", "cat", "visit_id", "image")} if m.latest_alert else {}
+            ),
+            icon="mdi:alert-outline",
+        ),
+        LitterSensor(
+            monitor,
             "ignored_visits",
             "Ignored detections",
             lambda m, c: m.discarded,
