@@ -63,6 +63,13 @@ class OllamaClient:
         self.url = normalize_url(url)
         self.model = model
         self._think_supported: bool | None = None
+        # One request at a time: a small home server answers one picture at a time anyway,
+        # and queued-up requests only time out.
+        self._lock = asyncio.Lock()
+
+    @property
+    def busy(self) -> bool:
+        return self._lock.locked()
 
     async def list_models(self, timeout: float = 10) -> list[str]:
         try:
@@ -81,7 +88,17 @@ class OllamaClient:
         schema: dict[str, Any],
         timeout: float = 240,
     ) -> dict[str, Any]:
-        """Send image(s) + prompt, force a JSON answer matching schema."""
+        """Send image(s) + prompt, force a JSON answer matching schema (one at a time)."""
+        async with self._lock:
+            return await self._ask_json(prompt, image_jpeg, schema, timeout)
+
+    async def _ask_json(
+        self,
+        prompt: str,
+        image_jpeg: bytes | list[bytes],
+        schema: dict[str, Any],
+        timeout: float,
+    ) -> dict[str, Any]:
         images = image_jpeg if isinstance(image_jpeg, list) else [image_jpeg]
         payload = {
             "model": self.model,

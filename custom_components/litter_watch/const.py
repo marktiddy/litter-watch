@@ -21,6 +21,7 @@ REFERENCE_FOLDER = "reference"  # /media/litter_watch/reference/<cat>.jpg
 AI_SNAPSHOT_TIMES = (4, 12, 25)  # seconds into a visit
 TRACK_START = 35  # after the first looks, keep looking (CONF_LOOK_INTERVAL) until the cat leaves
 TRACK_MAX = 30 * 60
+LOOK_TIMEOUT = 90  # a quick "is the cat there?" look; the litter check may take longer
 CONFIRM_WAIT = 20 * 60  # how long a visit nobody saw a cat in may wait for the litter box's own record
 
 # --- detection section -----------------------------------------------------
@@ -142,7 +143,7 @@ DEFAULTS: dict = {
     CONF_AI_IDENTIFY: True,
     CONF_AI_STOOL: True,
     CONF_ANALYSIS_DELAY: 15,
-    CONF_LOOK_INTERVAL: 10,
+    CONF_LOOK_INTERVAL: 15,
     CONF_NOTIFY: None,
     CONF_NOTIFY_VISITS: False,
     CONF_LONG_VISIT: 8.0,

@@ -74,7 +74,7 @@
               "ai_identify_cats": "Takes 3 snapshots per visit and votes. Give each cat a 'looks like' description, and for best results put a clear photo of each cat in /media/litter_watch/reference/ named after the cat, e.g. mochi.jpg.",
               "analysis_delay": "Time for the cat to walk off. Keep it shorter than your self-cleaning box's clean delay so the photo is taken before it rakes.",
               "identify_priority": "Camera AI first is best when your cats weigh about the same: the litter box (Popur included) tells pets apart by weight. The others are only used when the AI is unsure.",
-              "look_interval": "While a cat is in the box the AI keeps looking: who it is, when it leaves, whether it squats, and poo before it gets buried. Shorter catches more but loads your Ollama machine more. A new look only starts when the previous one has finished."
+              "look_interval": "While a cat is in the box the AI keeps looking: who it is, when it leaves, and poo before it gets buried. Only one picture is sent at a time; if the AI is still busy, that look is skipped. Use a longer interval if your Ollama machine is slow (each look should take well under this time)."
             }
           },
           "alerts": {
@@ -192,7 +192,7 @@
               "ai_identify_cats": "Takes 3 snapshots per visit and votes. Give each cat a 'looks like' description, and for best results put a clear photo of each cat in /media/litter_watch/reference/ named after the cat, e.g. mochi.jpg.",
               "analysis_delay": "Time for the cat to walk off. Keep it shorter than your self-cleaning box's clean delay so the photo is taken before it rakes.",
               "identify_priority": "Camera AI first is best when your cats weigh about the same: the litter box (Popur included) tells pets apart by weight. The others are only used when the AI is unsure.",
-              "look_interval": "While a cat is in the box the AI keeps looking: who it is, when it leaves, whether it squats, and poo before it gets buried. Shorter catches more but loads your Ollama machine more. A new look only starts when the previous one has finished."
+              "look_interval": "While a cat is in the box the AI keeps looking: who it is, when it leaves, and poo before it gets buried. Only one picture is sent at a time; if the AI is still busy, that look is skipped. Use a longer interval if your Ollama machine is slow (each look should take well under this time)."
             }
           },
           "alerts": {

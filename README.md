@@ -122,6 +122,11 @@ Notes:
 2. Let Home Assistant reach it: set `OLLAMA_HOST=0.0.0.0` on that machine and restart Ollama.
 3. In LitterWatch, set the URL to `http://<ollama-ip>:11434`. The settings screen checks the connection, and if the model isn't installed it lists the ones that are.
 
+**Hardware.** A 7–12B vision model needs a GPU, or an Apple Silicon Mac, to answer in a few seconds. LitterWatch sends one
+picture at a time. While a cat is in the box it looks every **15 s** by default (*Look at the cat every*), and it skips a
+look if the AI is still busy. If your server takes more than about 10 s per picture, raise that setting. A slow or offline
+AI never makes LitterWatch drop a visit: such visits are kept and marked `unverified`.
+
 LitterWatch shrinks each image to 1024 px and sends it to Ollama, which must answer in JSON. A failed AI call never loses a visit; it's just recorded without the AI result. The **Ignored detections** diagnostic sensor shows the last AI error, if any.
 
 ## 5. Camera tips

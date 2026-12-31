@@ -838,21 +838,21 @@ async def test_popur_visit_timed_by_camera_and_never_discarded(hass, freezer, ca
         assert "night vision" in __import__("custom_components.litter_watch.ollama", fromlist=["x"]).cat_prompt(
             [("a", ""), ("b", "")])[0]
 
-        # Visit 1: looks at 4/12/25 s and 35/45 s see him; 55 and 65 s don't -> ends at 45 s + 15 s
+        # Visit 1: looks at 4/12/25 s and 35/~50 s see him; the next two don't -> ends ~15 s after the last sighting
         seen.extend([True, True, True, True, True, False, False])
         hass.states.async_set(ids["cat_present"], "on"); await hass.async_block_till_done()
         for _ in range(15):
             await tick_plain(hass, freezer, 10)
         assert not m.occupied
         v = m.visits[-1]
-        assert v["ended_by"] == "camera_cat_gone" and 55 <= v["duration_s"] <= 70, v["duration_s"]
+        assert v["ended_by"] == "camera_cat_gone" and 55 <= v["duration_s"] <= 85, v["duration_s"]
         assert v["cat"] == "Goliath"
         # the Popur cleans later: the visit stays short but counts as productive
         hass.states.async_set(ids["cat_present"], "off")
         hass.states.async_set(ids["cleaning"], "on")
         for _ in range(3):
             await tick_plain(hass, freezer, 1)
-        assert m.visits[-1]["duration_s"] <= 70 and m.visits[-1]["business"] is True
+        assert m.visits[-1]["duration_s"] <= 85 and m.visits[-1]["business"] is True
         hass.states.async_set(ids["cleaning"], "off")
         await tick_plain(hass, freezer, 600)
 
@@ -1128,3 +1128,67 @@ async def test_outcome_only_from_sightings(hass, freezer, camera_image):
     assert "poo" not in m.history_labels()[v["id"]] and "wee" not in m.history_labels()[v["id"]]
     assert hass.states.get("sensor.box_goliath_poos_today").state == "0" if hass.states.get(
         "sensor.box_goliath_poos_today") else True
+
+
+async def test_slow_or_offline_ai_never_loses_a_visit(hass, freezer, camera_image):
+    """Forks run on slower machines: an AI that times out must not turn a real visit into 'a person'."""
+    freezer.move_to("2026-06-15 18:00:00+00:00")
+    from custom_components.litter_watch.ollama import OllamaError
+
+    box_id, ids = _popur_registry(hass)
+    calls = []
+
+    async def ask(self, prompt, images, schema, timeout=240):
+        calls.append(timeout)
+        raise OllamaError("Ollama request failed: timeout")
+
+    with patch("custom_components.litter_watch.ollama.OllamaClient._ask_json", ask):
+        entry = await setup(hass, cats="Goliath\nColbie", popur_device=box_id, ollama_url="http://o:11434",
+                            frequent_visits_count=0)
+        m = entry.runtime_data
+        hass.states.async_set(ids["cat_present"], "on"); await hass.async_block_till_done()
+        for _ in range(6):
+            await tick_plain(hass, freezer, 10)
+        hass.states.async_set(ids["cat_present"], "off"); await hass.async_block_till_done()
+        for _ in range(4):
+            await tick_plain(hass, freezer, 10)
+        await tick_plain(hass, freezer, 25 * 60)
+    assert len(m.visits) == 1 and m.visits[0].get("unverified") and m.discarded == 0
+    assert hass.states.get("sensor.box_visits_today").state == "1"
+    assert 90 in calls  # quick looks use the short timeout
+    assert "timeout" in m.last_ai_error
+
+
+async def test_one_ai_request_at_a_time(hass):
+    from homeassistant.helpers.aiohttp_client import async_get_clientsession
+    from custom_components.litter_watch.ollama import OllamaClient
+
+    c = OllamaClient(async_get_clientsession(hass), "http://o:11434", "m")
+    running = []
+    peak = []
+
+    async def slow(prompt, images, schema, timeout):
+        running.append(1)
+        peak.append(len(running))
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        running.pop()
+        return {"ok": True}
+
+    c._ask_json = slow
+    assert not c.busy
+    await asyncio.gather(*(c.ask_json("p", b"x", {}) for _ in range(4)))
+    assert max(peak) == 1
+
+
+async def test_dashboard_photos_after_restart(hass, freezer, camera_image):
+    hass.states.async_set("binary_sensor.cat_present", "off")
+    entry = await setup(hass, presence_entity="binary_sensor.cat_present", cats="Solo")
+    camera_image["img"] = jpeg((10, 120, 200))
+    await visit(hass, freezer)
+    saved = await entry.runtime_data.async_read_snapshot(entry.runtime_data.visits[-1]["cat_snapshot"])
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    from homeassistant.components.image import async_get_image
+    img = await async_get_image(hass, "image.box_last_cat_snapshot")
+    assert img.content == saved  # nothing captured since the restart, yet the photo shows

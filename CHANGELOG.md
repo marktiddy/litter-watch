@@ -3,6 +3,15 @@
 Versions follow [semantic versioning](https://semver.org): MAJOR.MINOR.PATCH.
 Patch = fixes, minor = new features (settings keep working), major = something you need to reconfigure.
 
+## 0.7.2
+- Safer with slow or busy AI servers:
+  - only one picture is sent to Ollama at a time; a watching look is skipped (not queued) while the AI is busy;
+  - quick "is the cat there?" looks time out after 90 s;
+  - a visit is never dropped as "probably a person" unless the AI actually answered at least two looks and saw
+    no cat. Visits the AI could not check are kept and marked `unverified`.
+- "Look at the cat every" now defaults to 15 s.
+- The Last cat / Last litter photos show the last saved photo after a restart instead of a broken image.
+
 ## 0.7.1
 - A cat's weight only uses readings from visits where LitterWatch itself knows which cat it was (camera AI,
   a manual correction, or a single cat). When the litter box's own pet guess (based on weight) decided, the

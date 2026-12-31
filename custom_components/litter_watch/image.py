@@ -41,7 +41,14 @@ class SnapshotImage(LitterEntity, ImageEntity):
         self.async_on_remove(self.monitor.async_add_listener(self._refresh))
 
     async def async_image(self) -> bytes | None:
-        return self._current()[0]
+        data = self._current()[0]
+        if data is None:
+            # Nothing captured since Home Assistant started: show the last saved photo.
+            last = self.monitor.last_visit()
+            if last:
+                key = "cat_snapshot" if self._kind == "cat" else "litter_snapshot"
+                data = await self.monitor.async_read_snapshot(last.get(key))
+        return data
 
 
 class HistoryImage(LitterEntity, ImageEntity):

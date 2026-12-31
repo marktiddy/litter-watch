@@ -85,6 +85,7 @@ from .const import (
     EVENT_ALERT,
     AI_SNAPSHOT_TIMES,
     CONFIRM_WAIT,
+    LOOK_TIMEOUT,
     TRACK_MAX,
     TRACK_START,
     EVENT_VISIT,
@@ -177,6 +178,7 @@ class ActiveVisit:
     raise_still_in_box: Callable[[], None] | None = None
     ai_misses: int = 0
     seen_image: bytes | None = None  # a snapshot in which the AI did see the cat
+    ai_answers: int = 0  # looks the AI actually answered (a slow or offline AI proves nothing)
     squatted: bool = False
     poo_score: float = 0.0  # high = 2, medium = 1 per look that saw fresh poo
     poo_image: bytes | None = None
@@ -653,12 +655,15 @@ class LitterMonitor:
                 refs = await self.hass.async_add_executor_job(self._load_references)
             small = await self.hass.async_add_executor_job(shrink_jpeg, img, 1024, self.crop)
             prompt, schema = cat_prompt([(c.name, c.description) for c in self.cats], [n for n, _ in refs])
-            result = await self.ollama.ask_json(prompt, [*(b for _, b in refs), small], schema)
+            result = await self.ollama.ask_json(
+                prompt, [*(b for _, b in refs), small], schema, timeout=LOOK_TIMEOUT
+            )
         except (OllamaError, OSError) as err:
             self.last_ai_error = str(err)
             _LOGGER.warning("%s: cat check failed: %s", self.name, err)
             return
         self.last_ai_error = None
+        av.ai_answers += 1
         if cat_in_box(result):
             av.last_seen = dt_util.utcnow()
             if av.seen_image is None:
@@ -722,6 +727,7 @@ class LitterMonitor:
             "ai_votes": [f"{n} ({c})" for n, c in av.ai_votes],
             "box_cat": av.device_cat,
             "ai_saw_cat": av.last_seen is not None,
+            "ai_answers": av.ai_answers,
             "squatted": av.squatted,
             "poo_seen_during_visit": av.poo_score >= 2,
             "poo_snapshot": None,
@@ -774,7 +780,15 @@ class LitterMonitor:
         # Only now is everything known: litter box outcome, AI before/after check, scale.
         record["analyzed"] = True
         self._fuse_business(record)
-        if not self._needs_confirmation or self._cat_evidence(record):
+        if (
+            not self._needs_confirmation
+            or self._cat_evidence(record)
+            or (self.ollama is not None and av.ai_answers < 2)
+        ):
+            # With an AI that barely answered (slow, busy or offline) there is no evidence
+            # against the sensor: keep the visit rather than lose a real one.
+            if self.ollama is not None and av.ai_answers < 2 and not self._cat_evidence(record):
+                record["unverified"] = True
             self._confirm_visit(record)
         else:
             # The sensor fired but nobody has seen a cat yet: a person near the Popur's radar,
@@ -1442,18 +1456,23 @@ class LitterMonitor:
         """One look while a sensor says the cat is in. Once the camera has seen the cat and
         then twice sees no cat, the visit ends shortly after the last sighting. If the
         camera never sees the cat (very dark picture), the sensor / self-clean decide."""
+        if self.ollama is not None and self.ollama.busy:
+            # The AI is still working on an earlier picture: skip this look rather than queue.
+            self._schedule_track(av, float(self.cfg.get(CONF_LOOK_INTERVAL) or 15))
+            return
         prompt, schema = cat_prompt([(c.name, c.description) for c in self.cats])
         img = await self._snapshot()
         result = None
         if img is not None:
             try:
                 small = await self.hass.async_add_executor_job(shrink_jpeg, img, 1024, self.crop)
-                result = await self.ollama.ask_json(prompt, small, schema)  # type: ignore[union-attr]
+                result = await self.ollama.ask_json(prompt, small, schema, timeout=LOOK_TIMEOUT)  # type: ignore[union-attr]
             except (OllamaError, OSError) as err:
                 self.last_ai_error = str(err)
         if self._active is not av:
             return
         if result is not None:
+            av.ai_answers += 1
             self._note_activity(av, result, img)
             if cat_in_box(result):
                 av.last_seen = dt_util.utcnow()
@@ -1474,7 +1493,7 @@ class LitterMonitor:
                 _LOGGER.debug("%s: camera saw the cat leave; ending visit", self.name)
                 self._end_visit()
                 return
-        self._schedule_track(av, float(self.cfg.get(CONF_LOOK_INTERVAL) or 10))
+        self._schedule_track(av, float(self.cfg.get(CONF_LOOK_INTERVAL) or 15))
 
     async def _confirm_still_in_box(self, av: ActiveVisit) -> None:
         """Before a 'still in the box' alert, check with the camera that a cat is really there.
