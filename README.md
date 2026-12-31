@@ -166,6 +166,31 @@ automation:
 
 (If you set a notify service in the settings, LitterWatch already does this for you.)
 
+### Automations: what each visit produced
+
+Every `litter_watch_visit` event has an `outcome` that only reports what the camera actually **saw**:
+`poo`, `wee`, `poo_and_wee`, or `not_seen` (buried, too dark, or nothing there). LitterWatch never guesses
+from timing or the self-clean. For example, to get a notification for every poo:
+
+```yaml
+triggers:
+  - trigger: event
+    event_type: litter_watch_visit
+conditions:
+  - condition: template
+    value_template: "{{ trigger.event.data.outcome in ['poo', 'poo_and_wee'] }}"
+actions:
+  - action: notify.mobile_app_your_phone
+    data:
+      message: "💩 {{ trigger.event.data.cat }} had a poo"
+      data:
+        image: "{{ trigger.event.data.poo_snapshot or trigger.event.data.litter_snapshot }}"
+```
+
+Poo is looked for **during** the visit (the AI looks every 10 s while the cat is in the box, before it buries
+anything) and again in the litter photo afterwards. A clear view of the litter and a little light at night
+make the biggest difference.
+
 ## 7. Dashboard
 
 Replace `litter_box` with your box's name and `mochi` with your cat's.

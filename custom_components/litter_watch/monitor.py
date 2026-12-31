@@ -54,6 +54,7 @@ from .const import (
     CONF_ID_PRIORITY,
     CONF_CSV_LOG,
     CONF_LONG_VISIT,
+    CONF_LOOK_INTERVAL,
     CONF_STUCK_MINUTES,
     LONG_VISIT_FACTOR,
     TYPICAL_DAYS,
@@ -84,12 +85,15 @@ from .const import (
     EVENT_ALERT,
     AI_SNAPSHOT_TIMES,
     CONFIRM_WAIT,
-    TRACK_INTERVAL,
     TRACK_MAX,
     TRACK_START,
     EVENT_VISIT,
     HISTORY_DAYS,
     ID_AI,
+    OUTCOME_NOT_SEEN,
+    OUTCOME_POO,
+    OUTCOME_POO_AND_WEE,
+    OUTCOME_WEE,
     ID_LITTER_BOX,
     REFERENCE_FOLDER,
     STORAGE_VERSION,
@@ -173,6 +177,9 @@ class ActiveVisit:
     raise_still_in_box: Callable[[], None] | None = None
     ai_misses: int = 0
     seen_image: bytes | None = None  # a snapshot in which the AI did see the cat
+    squatted: bool = False
+    poo_score: float = 0.0  # high = 2, medium = 1 per look that saw fresh poo
+    poo_image: bytes | None = None
 
     def cancel_timers(self) -> None:
         for cancel in self.timers:
@@ -646,6 +653,7 @@ class LitterMonitor:
             av.last_seen = dt_util.utcnow()
             if av.seen_image is None:
                 av.seen_image = img
+        self._note_activity(av, result, img)
         if verify:
             av.verified = bool(cat_in_box(result))
         name = result.get("cat_name")
@@ -704,6 +712,10 @@ class LitterMonitor:
             "ai_votes": [f"{n} ({c})" for n, c in av.ai_votes],
             "box_cat": av.device_cat,
             "ai_saw_cat": av.last_seen is not None,
+            "squatted": av.squatted,
+            "poo_seen_during_visit": av.poo_score >= 2,
+            "poo_snapshot": None,
+            "outcome": OUTCOME_NOT_SEEN,
             "pending": True,
         }
         if record["box_business"] is None:
@@ -713,6 +725,8 @@ class LitterMonitor:
         photo = av.seen_image or av.cat_image  # prefer a frame the AI actually saw the cat in
         if photo:
             record["cat_snapshot"] = await self._save_image(photo, record, "cat")
+        if record["poo_seen_during_visit"] and av.poo_image is not None:
+            record["poo_snapshot"] = await self._save_image(av.poo_image, record, "poo")
         self.visits.append(record)
         self._prune()
         self._save()
@@ -857,9 +871,9 @@ class LitterMonitor:
             return None
         compare = before is not None and fresh
         try:
-            small = await self.hass.async_add_executor_job(shrink_jpeg, img, 1024, self.crop)
+            small = await self.hass.async_add_executor_job(shrink_jpeg, img, 1280, self.crop)
             if compare:
-                small_before = await self.hass.async_add_executor_job(shrink_jpeg, before, 1024, self.crop)
+                small_before = await self.hass.async_add_executor_job(shrink_jpeg, before, 1280, self.crop)
                 result = await self.ollama.ask_json(STOOL_COMPARE_PROMPT, [small_before, small], STOOL_SCHEMA)
             else:
                 result = await self.ollama.ask_json(STOOL_PROMPT, small, STOOL_SCHEMA)
@@ -1318,12 +1332,29 @@ class LitterMonitor:
         deposit = record.get("deposit_g")
         if deposit is not None and deposit >= 10:
             votes.append(True)
+        if record.get("poo_seen_during_visit"):
+            votes.append(True)
         if True in votes:
             record["business"] = True
         elif False in votes:
             record["business"] = False
         else:
             record["business"] = None
+        record["outcome"] = self._outcome(record)
+
+    @staticmethod
+    def _outcome(record: dict[str, Any]) -> str:
+        """Only what was seen: poo / wee / both, otherwise not_seen (no guessing)."""
+        stool = record.get("stool") or {}
+        poo = bool(record.get("poo_seen_during_visit") or stool.get("stool_visible"))
+        wee = bool(stool.get("urine_visible"))
+        if poo and wee:
+            return OUTCOME_POO_AND_WEE
+        if poo:
+            return OUTCOME_POO
+        if wee:
+            return OUTCOME_WEE
+        return OUTCOME_NOT_SEEN
 
     def _take_outcome(self, visit_ts: float) -> bool | None:
         """Use an outcome that was reported before its visit was recorded."""
@@ -1341,6 +1372,9 @@ class LitterMonitor:
             or (self.ollama is not None and self.cfg[CONF_AI_STOOL])
             or (self.weight_enabled and self.weight_mode == WEIGHT_MODE_SCALE)
         )
+
+    def outcome_today(self, outcomes: tuple[str, ...], cat: str | None = None) -> int:
+        return len([v for v in self.visits_since(dt_util.start_of_local_day(), cat) if v.get("outcome") in outcomes])
 
     def no_business_today(self, cat: str | None = None) -> int:
         return len([v for v in self.visits_since(dt_util.start_of_local_day(), cat) if v.get("business") is False])
@@ -1361,8 +1395,9 @@ class LitterMonitor:
             self._alert(
                 ALERT_NO_BUSINESS,
                 cat,
-                f"{who} went into {self.name} {len(recent)} times in {window.seconds // 60} minutes "
-                "without producing anything. Repeated unproductive visits can mean a urinary "
+                f"{who} went into {self.name} {len(recent)} times in {window.seconds // 60} minutes and "
+                "neither the litter box nor the camera found a wee or poo afterwards. If this keeps "
+                "happening, check on them: repeated trips with nothing coming out can mean a urinary "
                 "blockage, which is an emergency, especially in male cats.",
             )
 
@@ -1378,6 +1413,20 @@ class LitterMonitor:
                 self._spawn(self._track_look(av), "track visit")
 
         av.timers.append(async_call_later(self.hass, delay, look))
+
+    @callback
+    def _note_activity(self, av: ActiveVisit, result: dict[str, Any], img: bytes | None) -> None:
+        """Poo is easiest to see while the cat is in the box, before it is buried."""
+        if not cat_in_box(result) and not result.get("fresh_poo_visible"):
+            return
+        if result.get("activity") == "squatting":
+            av.squatted = True
+        if result.get("fresh_poo_visible"):
+            weight = {"high": 2.0, "medium": 1.0}.get(str(result.get("fresh_poo_confidence")), 0.0)
+            if weight:
+                av.poo_score += weight
+                if img is not None and (av.poo_image is None or weight == 2.0):
+                    av.poo_image = img
 
     async def _track_look(self, av: ActiveVisit) -> None:
         """One look while a sensor says the cat is in. Once the camera has seen the cat and
@@ -1395,6 +1444,7 @@ class LitterMonitor:
         if self._active is not av:
             return
         if result is not None:
+            self._note_activity(av, result, img)
             if cat_in_box(result):
                 av.last_seen = dt_util.utcnow()
                 av.ai_misses = 0
@@ -1414,7 +1464,7 @@ class LitterMonitor:
                 _LOGGER.debug("%s: camera saw the cat leave; ending visit", self.name)
                 self._end_visit()
                 return
-        self._schedule_track(av, TRACK_INTERVAL)
+        self._schedule_track(av, float(self.cfg.get(CONF_LOOK_INTERVAL) or 10))
 
     async def _confirm_still_in_box(self, av: ActiveVisit) -> None:
         """Before a 'still in the box' alert, check with the camera that a cat is really there.
@@ -1641,13 +1691,10 @@ class LitterMonitor:
         """Optional notification for every visit, e.g. 'Goliath used the litter box: 3 min · did business'."""
         if not self.cfg.get(CONF_NOTIFY_VISITS):
             return
-        from .logbook import visit_summary  # local import: logbook imports nothing from here
+        from .logbook import visit_sentence  # local import: logbook imports nothing from here
 
-        cat = record.get("cat") or UNKNOWN_CAT
-        who = cat if cat != UNKNOWN_CAT else "A cat"
-        summary = visit_summary(record)
-        message = f"{who} used the litter box" + (f": {summary}" if summary else "")
-        self._spawn(self.async_notify(message, record.get("cat_snapshot") or record.get("litter_snapshot")), "visit notification")
+        photo = record.get("poo_snapshot") or record.get("cat_snapshot") or record.get("litter_snapshot")
+        self._spawn(self.async_notify(visit_sentence(record), photo), "visit notification")
 
     async def async_notify(self, message: str, image: str | None = None) -> bool:
         """Send to the configured notify service (with the photo when there is one).
@@ -1737,8 +1784,11 @@ class LitterMonitor:
             if v.get("duration_s"):
                 d = v["duration_s"]
                 parts.append(f"{d / 60:.0f} min" if d >= 90 else f"{d:.0f} s")
-            if v.get("business") is False:
-                parts.append("nothing")
+            word = {OUTCOME_POO_AND_WEE: "wee + poo", OUTCOME_POO: "poo", OUTCOME_WEE: "wee"}.get(
+                v.get("outcome") or ""
+            )
+            if word:
+                parts.append(word)
             label = " · ".join(parts)
             if label in seen:
                 label = f"{label} ({v['id'][:4]})"

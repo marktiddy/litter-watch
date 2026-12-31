@@ -165,6 +165,12 @@ def cat_prompt(
         "\"elsewhere\" if it is somewhere else in the room; \"none\" if no cat is visible. A cat sniffing at, "
         "walking past or sitting beside the box is \"near_box\", not \"in_box\". cat_present is true only "
         "for \"in_box\" or \"entering\".",
+        "activity: what the cat is doing: \"digging\" (scratching litter), \"squatting\" (crouched with "
+        "its back end low, or hunched with its back arched and tail raised, i.e. weeing or pooing), "
+        "\"standing\", \"sitting\", \"leaving\", or \"none\" if no cat is in the box.",
+        "fresh_poo_visible: can you see fresh poo on the litter surface in this picture (dark logs or lumps "
+        "not yet buried, often right behind the cat)? Clumps of wet litter (wee) do not count. "
+        "fresh_poo_confidence: low, medium or high.",
     ]
     if len(cats) > 1:
         lines.append(
@@ -184,11 +190,25 @@ def cat_prompt(
         "type": "object",
         "properties": {
             "cat_location": {"type": "string", "enum": ["in_box", "entering", "near_box", "elsewhere", "none"]},
+            "activity": {
+                "type": "string",
+                "enum": ["digging", "squatting", "standing", "sitting", "leaving", "none"],
+            },
+            "fresh_poo_visible": {"type": "boolean"},
+            "fresh_poo_confidence": {"type": "string", "enum": ["low", "medium", "high"]},
             "cat_present": {"type": "boolean"},
             "cat_name": {"type": "string", "enum": [*names, "unknown"]},
             "confidence": {"type": "string", "enum": ["low", "medium", "high"]},
         },
-        "required": ["cat_location", "cat_present", "cat_name", "confidence"],
+        "required": [
+            "cat_location",
+            "cat_present",
+            "cat_name",
+            "confidence",
+            "activity",
+            "fresh_poo_visible",
+            "fresh_poo_confidence",
+        ],
     }
     return "\n".join(lines), schema
 

@@ -27,6 +27,7 @@ from .const import (
     CONF_ID_PRIORITY,
     CONF_CSV_LOG,
     CONF_LONG_VISIT,
+    CONF_LOOK_INTERVAL,
     CONF_STUCK_MINUTES,
     CONF_MAX_CAT_WEIGHT,
     CONF_MAX_DAILY,
@@ -141,6 +142,7 @@ def build_schema(cur: dict[str, Any], include_name: bool) -> vol.Schema:
             ),
             vol.Required(CONF_AI_STOOL, default=c[CONF_AI_STOOL]): sel.BooleanSelector(),
             vol.Required(CONF_ANALYSIS_DELAY, default=c[CONF_ANALYSIS_DELAY]): _num(0, 600, 1, "s"),
+            vol.Required(CONF_LOOK_INTERVAL, default=c[CONF_LOOK_INTERVAL]): _num(5, 120, 1, "s"),
         }
     )
     alerts = vol.Schema(

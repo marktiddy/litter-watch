@@ -36,6 +36,10 @@ def _visit_attrs(visit: dict[str, Any] | None) -> dict[str, Any]:
         "weight_kg": visit.get("weight_kg"),
         "deposit_g": visit.get("deposit_g"),
         "did_business": visit.get("business"),
+        "outcome": visit.get("outcome"),
+        "squatted": visit.get("squatted"),
+        "poo_seen_during_visit": visit.get("poo_seen_during_visit"),
+        "poo_snapshot": visit.get("poo_snapshot"),
         "litter_box_said_business": visit.get("box_business"),
         "ai_said_business": visit.get("ai_business"),
         "box_duration_s": visit.get("box_duration_s"),
@@ -180,7 +184,7 @@ def _build(monitor: LitterMonitor) -> list[SensorEntity]:
     if monitor.has_outcome:
         entities.append(
             LitterSensor(
-                monitor, "no_business_today", "Visits without business today",
+                monitor, "no_business_today", "Visits without a wee or poo today",
                 lambda m, c: m.no_business_today(), icon="mdi:cat-off", **nobiz_kw,
             )
         )
@@ -235,10 +239,23 @@ def _build(monitor: LitterMonitor) -> list[SensorEntity]:
         if monitor.has_outcome:
             entities.append(
                 LitterSensor(
-                    monitor, "no_business_today", "visits without business today",
+                    monitor, "no_business_today", "visits without a wee or poo today",
                     lambda m, c: m.no_business_today(c), cat=n, icon="mdi:cat-off", **nobiz_kw,
                 )
             )
+        if monitor.ai_enabled or monitor.has_outcome:
+            entities += [
+                LitterSensor(
+                    monitor, "poos_today", "poos today",
+                    lambda m, c: m.outcome_today(("poo", "poo_and_wee"), c), cat=n, icon="mdi:emoticon-poop",
+                    **visits_kw,
+                ),
+                LitterSensor(
+                    monitor, "wees_today", "wees today",
+                    lambda m, c: m.outcome_today(("wee", "poo_and_wee"), c), cat=n, icon="mdi:water",
+                    **visits_kw,
+                ),
+            ]
         if has_weight:
             entities.append(
                 LitterSensor(monitor, "weight", "weight", lambda m, c: m.last_weight(c), cat=n, icon="mdi:scale", **weight_kw)

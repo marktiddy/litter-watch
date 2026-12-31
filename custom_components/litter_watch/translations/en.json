@@ -64,7 +64,8 @@
               "ai_identify_cats": "Identify cats from their looks",
               "ai_analyze_stool": "Check the litter after each visit",
               "analysis_delay": "Wait before checking the litter",
-              "identify_priority": "Who decides which cat it was"
+              "identify_priority": "Who decides which cat it was",
+              "look_interval": "Look at the cat every"
             },
             "data_description": {
               "ollama_url": "e.g. http://192.168.1.50:11434",
@@ -72,7 +73,8 @@
               "ai_verify_visits": "Drops false detections (shadows, you scooping).",
               "ai_identify_cats": "Takes 3 snapshots per visit and votes. Give each cat a 'looks like' description, and for best results put a clear photo of each cat in /media/litter_watch/reference/ named after the cat, e.g. mochi.jpg.",
               "analysis_delay": "Time for the cat to walk off. Keep it shorter than your self-cleaning box's clean delay so the photo is taken before it rakes.",
-              "identify_priority": "Camera AI first is best when your cats weigh about the same: the litter box (Popur included) tells pets apart by weight. The others are only used when the AI is unsure."
+              "identify_priority": "Camera AI first is best when your cats weigh about the same: the litter box (Popur included) tells pets apart by weight. The others are only used when the AI is unsure.",
+              "look_interval": "While a cat is in the box the AI keeps looking: who it is, when it leaves, whether it squats, and poo before it gets buried. Shorter catches more but loads your Ollama machine more. A new look only starts when the previous one has finished."
             }
           },
           "alerts": {
@@ -180,7 +182,8 @@
               "ai_identify_cats": "Identify cats from their looks",
               "ai_analyze_stool": "Check the litter after each visit",
               "analysis_delay": "Wait before checking the litter",
-              "identify_priority": "Who decides which cat it was"
+              "identify_priority": "Who decides which cat it was",
+              "look_interval": "Look at the cat every"
             },
             "data_description": {
               "ollama_url": "e.g. http://192.168.1.50:11434",
@@ -188,7 +191,8 @@
               "ai_verify_visits": "Drops false detections (shadows, you scooping).",
               "ai_identify_cats": "Takes 3 snapshots per visit and votes. Give each cat a 'looks like' description, and for best results put a clear photo of each cat in /media/litter_watch/reference/ named after the cat, e.g. mochi.jpg.",
               "analysis_delay": "Time for the cat to walk off. Keep it shorter than your self-cleaning box's clean delay so the photo is taken before it rakes.",
-              "identify_priority": "Camera AI first is best when your cats weigh about the same: the litter box (Popur included) tells pets apart by weight. The others are only used when the AI is unsure."
+              "identify_priority": "Camera AI first is best when your cats weigh about the same: the litter box (Popur included) tells pets apart by weight. The others are only used when the AI is unsure.",
+              "look_interval": "While a cat is in the box the AI keeps looking: who it is, when it leaves, whether it squats, and poo before it gets buried. Shorter catches more but loads your Ollama machine more. A new look only starts when the previous one has finished."
             }
           },
           "alerts": {

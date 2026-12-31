@@ -3,6 +3,20 @@
 Versions follow [semantic versioning](https://semver.org): MAJOR.MINOR.PATCH.
 Patch = fixes, minor = new features (settings keep working), major = something you need to reconfigure.
 
+## 0.7.0
+- Poo spotting during the visit: while a cat is in the box the AI now looks every 10 s (setting "Look at the
+  cat every") and looks for fresh poo before it is buried. A confident sighting counts and its frame is kept
+  as the visit's poo photo.
+- Every visit gets an `outcome` that only reports what the camera actually saw: `poo`, `wee`, `poo_and_wee`,
+  or `not_seen` (e.g. buried or too dark). Nothing is inferred from timing or the self-clean. It is in the
+  `litter_watch_visit` event, the visit attributes and the CSV.
+- Plain-English messages: "Goliath had a poo 💩 (3 min, 4.21 kg)", "Colbie had a wee (1 min)"; without a
+  sighting simply "Colbie used the litter box (40 s)". "Nothing left behind" is gone.
+- New per-cat sensors "poos today" and "wees today" (seen only). "Visits without business" is now called
+  "Visits without a wee or poo" (entity ids are unchanged on existing installs); the blockage alert says
+  which sources found nothing.
+- Litter photos are analysed at a higher resolution.
+
 ## 0.6.3
 - Health alert clears itself: alerts older than "Clear an alert automatically after" (default 24 h) stop
   counting. Set 0 to keep them until "Acknowledge alerts".

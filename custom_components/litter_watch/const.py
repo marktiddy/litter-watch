@@ -19,8 +19,7 @@ ID_LITTER_BOX = "litter_box"  # the litter box's own pet attribution wins
 ID_WEIGHT = "weight"  # LitterWatch's weight matching wins
 REFERENCE_FOLDER = "reference"  # /media/litter_watch/reference/<cat>.jpg
 AI_SNAPSHOT_TIMES = (4, 12, 25)  # seconds into a visit
-TRACK_START = 45  # then keep looking every TRACK_INTERVAL s to see when the cat leaves
-TRACK_INTERVAL = 30
+TRACK_START = 35  # after the first looks, keep looking (CONF_LOOK_INTERVAL) until the cat leaves
 TRACK_MAX = 30 * 60
 CONFIRM_WAIT = 20 * 60  # how long a visit nobody saw a cat in may wait for the litter box's own record
 
@@ -53,6 +52,7 @@ CONF_AI_VERIFY = "ai_verify_visits"
 CONF_AI_IDENTIFY = "ai_identify_cats"
 CONF_AI_STOOL = "ai_analyze_stool"
 CONF_ANALYSIS_DELAY = "analysis_delay"
+CONF_LOOK_INTERVAL = "look_interval"  # seconds between looks while a cat is in the box
 
 # --- alerts section ----------------------------------------------------------
 SECTION_ALERTS = "alerts"
@@ -96,6 +96,7 @@ SECTIONS: dict[str, list[str]] = {
         CONF_AI_IDENTIFY,
         CONF_AI_STOOL,
         CONF_ANALYSIS_DELAY,
+        CONF_LOOK_INTERVAL,
     ],
     SECTION_ALERTS: [
         CONF_NOTIFY,
@@ -141,6 +142,7 @@ DEFAULTS: dict = {
     CONF_AI_IDENTIFY: True,
     CONF_AI_STOOL: True,
     CONF_ANALYSIS_DELAY: 15,
+    CONF_LOOK_INTERVAL: 10,
     CONF_NOTIFY: None,
     CONF_NOTIFY_VISITS: False,
     CONF_LONG_VISIT: 8.0,
@@ -156,6 +158,13 @@ DEFAULTS: dict = {
 }
 
 UNKNOWN_CAT = "Unknown"
+
+# What a visit produced - only what the camera actually SAW. Nothing is inferred from
+# timing, the self-clean or the litter box's own guess; a buried deposit is "not_seen".
+OUTCOME_POO_AND_WEE = "poo_and_wee"
+OUTCOME_POO = "poo"
+OUTCOME_WEE = "wee"
+OUTCOME_NOT_SEEN = "not_seen"
 
 STOOL_STATES = [
     "not_analyzed",

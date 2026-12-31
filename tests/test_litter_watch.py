@@ -404,6 +404,7 @@ async def pet_event(hass, ids, name, grams, duration, record_time):
 
 
 async def test_popur_link(hass, freezer, camera_image):
+    freezer.move_to("2026-06-15 18:00:00+00:00")  # midday in the test time zone: "today" doesn't split
     box_id, ids = _popur_registry(hass)
     entry = await setup(hass, cats="Mochi | 4.2 | grey tabby", popur_device=box_id, presence_off_delay=20)
     m = entry.runtime_data
@@ -411,7 +412,7 @@ async def test_popur_link(hass, freezer, camera_image):
     assert m.cat_names == ["Mochi", "Bean"]  # Bean added from the Popur app
     assert ids["Mochi"] in m.cats[0].entities
     assert hass.states.get("sensor.box_bean_visits_today") is not None
-    assert hass.states.get("sensor.box_visits_without_business_today").state == "0"
+    assert hass.states.get("sensor.box_visits_without_a_wee_or_poo_today").state == "0"
 
     # Normal visit; Popur reports the pet record ~45 s later
     start = await popur_visit(hass, freezer, ids)
@@ -436,8 +437,8 @@ async def test_popur_link(hass, freezer, camera_image):
         await pet_event(hass, ids, "Bean", 5580, 24, s)
     assert [v["cat"] for v in m.visits[1:]] == ["Bean"] * 3
     assert "no_business" in events
-    assert hass.states.get("sensor.box_bean_visits_without_business_today").state == "3"
-    assert hass.states.get("sensor.box_mochi_visits_without_business_today").state == "0"
+    assert hass.states.get("sensor.box_bean_visits_without_a_wee_or_poo_today").state == "3"
+    assert hass.states.get("sensor.box_mochi_visits_without_a_wee_or_poo_today").state == "0"
 
     # A visit LitterWatch missed (e.g. MQTT down) still gets recorded from the Popur record
     await tick(hass, freezer, 3600)
@@ -647,7 +648,7 @@ async def test_business_combines_popur_and_ai(hass, freezer, camera_image):
         assert seen[1:] == [2, 2]  # before/after comparison
         assert [v["business"] for v in m.visits] == [True, False, False]
         assert events.count("no_business") == 1
-    assert hass.states.get("sensor.box_visits_without_business_today").state == "2"
+    assert hass.states.get("sensor.box_visits_without_a_wee_or_poo_today").state == "2"
 
 
 async def test_visit_history_and_logbook(hass, freezer, camera_image):
@@ -686,7 +687,7 @@ async def test_visit_history_and_logbook(hass, freezer, camera_image):
             self.data = data
 
     out = described["litter_watch_visit"](E({"entry_id": entry.entry_id, "box": "Box", **m.visits[1]}))
-    assert out["message"].startswith("Solo used the litter box: 3 min")
+    assert out["message"].startswith("Solo used the litter box (3 min")
     assert out["entity_id"] == "select.box_visit_history"
 
 
@@ -835,21 +836,21 @@ async def test_popur_visit_timed_by_camera_and_never_discarded(hass, freezer, ca
         assert "night vision" in __import__("custom_components.litter_watch.ollama", fromlist=["x"]).cat_prompt(
             [("a", ""), ("b", "")])[0]
 
-        # Visit 1: looks at 4/12/25 s and 45/75 s see him; 105 and 135 s don't -> ends at 75 s + 15 s
+        # Visit 1: looks at 4/12/25 s and 35/45 s see him; 55 and 65 s don't -> ends at 45 s + 15 s
         seen.extend([True, True, True, True, True, False, False])
         hass.states.async_set(ids["cat_present"], "on"); await hass.async_block_till_done()
         for _ in range(15):
             await tick_plain(hass, freezer, 10)
         assert not m.occupied
         v = m.visits[-1]
-        assert v["ended_by"] == "camera_cat_gone" and 80 <= v["duration_s"] <= 100, v["duration_s"]
+        assert v["ended_by"] == "camera_cat_gone" and 55 <= v["duration_s"] <= 70, v["duration_s"]
         assert v["cat"] == "Goliath"
         # the Popur cleans later: the visit stays short but counts as productive
         hass.states.async_set(ids["cat_present"], "off")
         hass.states.async_set(ids["cleaning"], "on")
         for _ in range(3):
             await tick_plain(hass, freezer, 1)
-        assert m.visits[-1]["duration_s"] <= 100 and m.visits[-1]["business"] is True
+        assert m.visits[-1]["duration_s"] <= 70 and m.visits[-1]["business"] is True
         hass.states.async_set(ids["cleaning"], "off")
         await tick_plain(hass, freezer, 600)
 
@@ -913,7 +914,7 @@ async def test_notify_every_visit(hass, freezer, camera_image):
     await hass.async_block_till_done(wait_background_tasks=True)
     assert len(sent) == 1
     msg, image = sent[0]
-    assert msg.startswith("Goliath used the litter box: 3 min") and image.startswith("/media/local/litter_watch/")
+    assert msg.startswith("Goliath used the litter box (3 min") and image.startswith("/media/local/litter_watch/")
 
 
 
@@ -1050,3 +1051,78 @@ async def test_alerts_show_reason_and_expire(hass, freezer, camera_image):
         await tick(hass, freezer, 3600)
     assert hass.states.get("binary_sensor.box_health_alert").state == "off"
     assert hass.states.get("sensor.box_latest_alert").state == "No alerts"
+
+
+async def test_poo_spotted_during_visit_and_clear_messages(hass, freezer, camera_image):
+    freezer.move_to("2026-06-15 18:00:00+00:00")
+    from homeassistant.core import ServiceCall
+    from custom_components.litter_watch.logbook import visit_sentence
+
+    sent = []
+
+    async def phone(call: ServiceCall):
+        sent.append((call.data["message"], (call.data.get("data") or {}).get("image")))
+
+    hass.services.async_register("notify", "mobile_app_markphone", phone)
+    box_id, ids = _popur_registry(hass)
+    looks = iter([
+        ("digging", False, "low"), ("squatting", False, "low"), ("squatting", True, "high"),
+        ("standing", True, "medium"), ("digging", False, "low"),
+    ])
+
+    async def ask(self, prompt, images, schema, timeout=240):
+        if "cat_location" in json.dumps(schema):
+            act, poo, conf = next(looks, ("leaving", False, "low"))
+            return {"cat_location": "in_box", "cat_present": True, "cat_name": "Goliath", "confidence": "high",
+                    "activity": act, "fresh_poo_visible": poo, "fresh_poo_confidence": conf}
+        # after the visit the poo is buried: the litter photo only shows a wee clump
+        return {"new_deposit": True, "deposit_confidence": "high", "stool_visible": False,
+                "urine_clump_visible": True, "consistency": "none_visible", "blood_visible": False,
+                "abnormal": False, "notes": "fresh clump"}
+
+    with patch("custom_components.litter_watch.ollama.OllamaClient.ask_json", ask):
+        entry = await setup(hass, cats="Goliath\nColbie", popur_device=box_id, ollama_url="http://o:11434",
+                            notify_service="notify.mobile_app_markphone", notify_every_visit=True,
+                            frequent_visits_count=0)
+        m = entry.runtime_data
+        hass.states.async_set(ids["cat_present"], "on"); await hass.async_block_till_done()
+        for _ in range(6):
+            await tick_plain(hass, freezer, 10)
+        hass.states.async_set(ids["cat_present"], "off"); await hass.async_block_till_done()
+        for _ in range(4):
+            await tick_plain(hass, freezer, 10)
+    v = m.visits[-1]
+    assert v["squatted"] and v["poo_seen_during_visit"] and v["outcome"] == "poo_and_wee"
+    assert v["poo_snapshot"] and v["business"] is True
+    msg, image = sent[-1]
+    assert msg.startswith("Goliath had a wee and a poo 💩 (") and image == v["poo_snapshot"]
+    assert hass.states.get("sensor.box_goliath_poos_today").state == "1"
+    assert hass.states.get("sensor.box_goliath_wees_today").state == "1"
+    assert hass.states.get("sensor.box_colbie_poos_today").state == "0"
+    # wording for the other outcomes
+    # nothing seen (buried, dark...) -> no claim either way, whatever the Popur or timing suggest
+    assert visit_sentence({"cat": "Colbie", "outcome": "not_seen", "business": True, "duration_s": 40,
+                           "squatted": True}) == "Colbie used the litter box (40 s)"
+    assert visit_sentence({"cat": "Colbie", "business": False, "duration_s": 40}) == "Colbie used the litter box (40 s)"
+    assert visit_sentence({"cat": "Colbie", "outcome": "poo", "duration_s": 200,
+                           "stool": {"state": "diarrhea"}}).startswith("Colbie had a poo 💩 (3 min, ⚠️ diarrhoea")
+
+
+
+async def test_outcome_only_from_sightings(hass, freezer, camera_image):
+    """A Popur clean (time-based 'it went') must not turn into a poo or wee claim."""
+    freezer.move_to("2026-06-15 18:00:00+00:00")
+    box_id, ids = _popur_registry(hass)
+    entry = await setup(hass, cats="Goliath", popur_device=box_id, frequent_visits_count=0)
+    m = entry.runtime_data
+    hass.states.async_set(ids["cat_present"], "on"); await hass.async_block_till_done()
+    await tick_plain(hass, freezer, 60)
+    hass.states.async_set(ids["cleaning"], "on"); await hass.async_block_till_done()
+    for _ in range(3):
+        await tick_plain(hass, freezer, 1)
+    v = m.visits[-1]
+    assert v["business"] is True  # still used internally for the blockage alert
+    assert v["outcome"] == "not_seen"
+    assert "poo" not in m.history_labels()[v["id"]] and "wee" not in m.history_labels()[v["id"]]
+    assert hass.states.get("sensor.box_goliath_poos_today").state == "0" if hass.states.get(
+        "sensor.box_goliath_poos_today") else True
