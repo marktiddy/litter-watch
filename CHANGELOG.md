@@ -3,6 +3,11 @@
 Versions follow [semantic versioning](https://semver.org): MAJOR.MINOR.PATCH.
 Patch = fixes, minor = new features (settings keep working), major = something you need to reconfigure.
 
+## 0.7.1
+- A cat's weight only uses readings from visits where LitterWatch itself knows which cat it was (camera AI,
+  a manual correction, or a single cat). When the litter box's own pet guess (based on weight) decided, the
+  reading stays on the visit but is not credited to that cat, so similar-weight cats can't swap weights.
+
 ## 0.7.0
 - Poo spotting during the visit: while a cat is in the box the AI now looks every 10 s (setting "Look at the
   cat every") and looks for fresh poo before it is buried. A confident sighting counts and its frame is kept

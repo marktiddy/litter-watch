@@ -239,7 +239,8 @@ async def test_popur_style_cat_weight_and_per_pet_sensor(hass, freezer, camera_i
     hass.states.async_set("sensor.popur_cat_weight", "5.55", {"unit_of_measurement": "kg"})
     await hass.async_block_till_done(wait_background_tasks=True)
     assert m.visits[0]["weight_kg"] == 5.55 and m.visits[0]["cat"] == "Bean"
-    assert hass.states.get("sensor.box_bean_weight").state == "5.55"
+    # identified only by weight: the reading stays on the visit but is not credited to Bean's weight
+    assert hass.states.get("sensor.box_bean_weight").state == "unknown"
     # Visit 2: per-pet sensor update credits Mochi even though weight is ambiguous
     await tick(hass, freezer, 600)
     await visit(hass, freezer)
@@ -421,7 +422,8 @@ async def test_popur_link(hass, freezer, camera_image):
     await pet_event(hass, ids, "Mochi", 4210, 38, start)
     v = m.visits[0]
     assert (v["cat"], v["cat_source"], v["weight_kg"], v["box_duration_s"]) == ("Mochi", "device", 4.21, 38)
-    assert hass.states.get("sensor.box_mochi_weight").state == "4.21"
+    # the Popur's own pet guess decided: weight kept on the visit, not credited to the cat
+    assert hass.states.get("sensor.box_mochi_weight").state == "unknown"
     # Same record again after a reconnect -> ignored
     hass.states.async_set(ids["Mochi"], "unavailable")
     await pet_event(hass, ids, "Mochi", 4210, 38, start)

@@ -444,9 +444,19 @@ class LitterMonitor:
                 return visit
         return None
 
+    # A weight reading only counts towards a cat when LitterWatch itself knows which cat
+    # it was: the camera AI, a manual correction, or there is only one cat. When the
+    # litter box's own pet guess decided (it tells cats apart by weight), the reading
+    # stays on the visit but is not credited to either cat.
+    WEIGHT_TRUSTED_SOURCES = ("ai", "manual", "single")
+
     def last_weight(self, cat: str) -> float | None:
         for visit in reversed(self.visits):
-            if visit.get("cat") == cat and visit.get("weight_kg"):
+            if (
+                visit.get("cat") == cat
+                and visit.get("weight_kg")
+                and visit.get("cat_source") in self.WEIGHT_TRUSTED_SOURCES
+            ):
                 return visit["weight_kg"]
         return None
 
@@ -457,7 +467,7 @@ class LitterMonitor:
             measured = [
                 v["weight_kg"]
                 for v in self.visits
-                if v.get("cat") == cat.name and v.get("weight_kg") and v.get("cat_source") in ("ai", "manual", "device")
+                if v.get("cat") == cat.name and v.get("weight_kg") and v.get("cat_source") in self.WEIGHT_TRUSTED_SOURCES
             ][-10:]
             if len(measured) >= 3:
                 refs[cat.name] = median(measured)
